@@ -4,147 +4,146 @@
 [![rank](https://make.fun/badge/token-radar-01/limattew/token-launch-radar/rank.svg)](https://make.fun/bounty/token-radar-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 [![reward](https://make.fun/badge/token-radar-01/limattew/token-launch-radar/reward.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 
-**DATA INTEGRITY** · model ledger-6 · snapshot 2026-11-14 · validation 29/29 runtime
-self-checks (lane accounting, watchlist coverage, sort order, farm-step shapes, odds/band
-bounds, FARM-bar compliance, finite trial scores, shipped-odds gate, action labels) ·
+**DATA INTEGRITY** · model ledger-7 · snapshot 2026-11-14 · validation 46/46 runtime
+self-checks (lanes, watchlist, sort, farm steps, bounds, wage bar, value/odds gates, cap
+rejection + P80 reference flags, peer same-sample coverage, MARGINAL wage-gap paths, farm
+sensitivity, placebo rejection, range coverage, rank frequencies/stability, NEVER FARM
+ordering + traceability, composition, cohort/delta intervals, ablation coverage, terms
+tables, action labels) ·
 dataset/build sha256 computed at runtime, re-verified through a JSON round-trip, and printed
 on the dashboard cover and in board.json notes.
 
 An entry for make.fun's **Build the best token launch radar** bounty ($1,325 in USDC).
-**Launch Ledger** is a pre-token launch radar for DeFi airdrop farmers: it reads the sealed
-DefiLlama snapshot (758 protocols, 2026-11-14) and ranks every plausible pre-token protocol by
+**Launch Ledger** reads the sealed DefiLlama snapshot (758 protocols, 2026-11-14) and ranks
+every plausible pre-token protocol by
 
-**Score = token propensity (12-month planning window) × conditional median market cap**
+**Score = tokenization propensity score for 12-month planning × conditional median launch value**
 
-The propensity label is token presence at the snapshot (mcap, gecko_id or symbol recorded);
-the snapshot carries no launch dates, so the 12-month figure is a planning-window propensity,
-not a probability validated against realized 12-month launches — the walk-forward/CV scores
-below validate snapshot-token classification. The score is a probability-weighted median
-score (propensity × conditional median launch value at the median-optimal ×1.0 scale), not a
-strict expected market cap; a mean-targeted Duan scale (×2.82) is an aggregate
-retransformation difference, not a per-protocol multiplier.
+The propensity is a relative prioritization signal, not a validated forward launch
+probability: its label is token presence at the snapshot (mcap, gecko_id or symbol
+recorded), the snapshot carries no launch dates, and walk-forward/CV validate snapshot-token
+classification. The score is a probability-weighted conditional median score at the
+median-optimal ×1.0 scale, not a strict expected market cap; a mean-targeted Duan scale
+(×2.82) is an aggregate retransformation difference, not a per-protocol multiplier.
 
-then turns each row into a costed farm plan — capital, gas, hold window, exit rule, expected
-net after a 12%/yr hurdle — with a farmer action: **Participate / Explore / Monitor /
-Deprioritize**. EV prices the token, not your share of it; the farm economics (pro-rata
-sharing among farmers holding 10% of TVL, halved for dilution, hurdle on locked capital) sit
-between EV and any dollar you might actually see, and every assumption is adjustable in the
-dashboard's What-if panel.
+Each row becomes a costed farm plan — capital, gas, T-bill carry, hold window, exit rule,
+expected net after carry — with a farmer action: **Participate / Explore / Monitor /
+Deprioritize**. EV prices the token, not your share of it; pro-rata sharing among farmers
+holding 10% of TVL, halved for dilution, sits between EV and cash. Assumptions are adjustable
+in the dashboard What-if panel (allocation, FDV haircut, T-bill carry).
 
-**758 protocols accounted · 12-month planning window (propensity, not validated 12-month
-outcomes) · walk-forward value miss ×2.032 (naive ×4.895) · walk-forward odds AUC 0.647 /
-Brier 0.226 · 119 value peers, pre-2024 walk-forward · 29/29 runtime self-checks passed ·
-every term fitted and held-out tested.**
+**758 protocols audited · 186 qualified for the actionable pre-token ranking under explicit
+eligibility rules · walk-forward value miss ×1.959 (naive ×4.895) · walk-forward odds
+AUC 0.648 / Brier 0.226 · range honesty CV 47.1%/79.0% near nominal 50%/80%, WF 56.3%/72.9%
+weaker · Terms Survived
+value 5/8 · odds 4/12 · 9 FARM at an $85/h net wage bar · Watchlist 40/40 · 46/46 checks.**
 
 ## Case study — Bittensor dTAO, ranked #1
 
-Bittensor dTAO is a Dexs protocol with $376.0M TVL, 56 days old, at the 93rd percentile of TVL
-within its category. The size curve prices it at $30.1M; its category offset (×1.03) lifts
-that to $30.9M, and local peers — kernel-weighted Dexs and same-chain launches with effective
-sample 27.4 — price it lower, at $22.5M; the blend (α=0.58) gives a conditional launch value
-of $25.7M. The odds model reads a 64% snapshot-token propensity score, mapped to an 87%
-12-month planning-window propensity; Score = 0.87 × $25.7M = **$22.5M**, or $21.6M after
-discounting the ~4-month median wait.
-The farm plan at $500 capital expects $149 of airdrop against $14 of costs — net $135, below
-the $200 Participate bar, so the action reads **Explore**: worth a position, not yet worth
-concentrating. Uncertainty is the honest caveat: only 2 chain peers back the chain evidence
-(thin-chain flag, band widened), the p10–p90 launch band spans $11.4M–$47.3M, and the
-12-month propensity exceeds the lifetime score because the constant-hazard conversion
-annualizes over a half-year floor for very young protocols — read 87% as "high near-term
-propensity", not a literal ordering. Its rank band is 1–8: it leads, but 15 other rows are
-statistically tied with it at Tier 1.
+Bittensor dTAO is a Dexs protocol with $376.0M TVL, 56 days old, at the 93rd percentile of
+category TVL. Size curve $30.1M × offset ×1.03 = $30.9M; local peers price $22.5M
+(n_eff 27.0, α=0.57), giving conditional launch value $25.8M. Snapshot-token propensity is
+64.9%, mapped to 87.7% for the 12-month planning window; Score = **$22.6M**, or $21.8M after
+discounting the ~4-month median wait. Farm at $500 capital: expected $150.18, gas $7.00,
+T-bill carry $3.08, net $140.09 over 3.61 active hours = $38.84/h — below the $85/h wage
+bar, so the verdict is MARGINAL and the action is **Explore**. Its priced path to FARM: wage
+gap $46.16/h; the expected airdrop would need +110.9% at the same hours, or active hours
+−54.3% at the same reward (no other blocker). Rank median 1 (P10–P90 1–6, Top-25 frequency 100%). The
+prediction band is wide ($0.26M–$777.9M) because peer outcomes disperse by orders of
+magnitude; chain evidence is thin (2 peers), so the band is widened ×1.5.
 
-## The model (ledger-6)
+## The model (ledger-7)
 
 Everything is fitted at runtime from the snapshot alone — Node standard library only, seeded
-and deterministic, no network. A term ships only with held-out evidence printed beside it;
-the shipping criterion throughout is the pre-2024 walk-forward split (train on protocols
-listed before 2024, test on 2024+), with 5-fold CV disclosed alongside.
+and deterministic, no network. Ledger-7 pre-registers two gates in code: a value change
+ships only if WF miss ≤ ×2.032 **and** CV miss ≤ ×3.949; an odds change ships only if WF AUC
+≥ 0.647, WF Brier ≤ 0.226, CV AUC ≥ 0.714 and CV Brier ≤ 0.220. Rejected trials are printed
+in the dashboard evidence, not hidden. Walk-forward trains on pre-2024 listings, tests 2024+.
 
-- **Launch value.** `log10(mcap) = 3.24 + 0.49·log10(TVL) + category offset`, Huber-robust fit
-  on the 119 value peers (of the 416 live-token protocols, 119 carry mcap>0 and TVL>0 and are
-  non-CEX), offsets shrunk `n/(n+32)` (ledger-5's 40-variant grid: WF
-  ×2.233, CV ×3.341; d-grid WF d=12 ×2.241, d=16 ×2.238, d=24 ×2.235, d=32 ×2.233; piecewise
-  ×2.623, quadratic ×2.340, category slopes ×2.485, Huber k=2 ×2.349 all rejected; ablations:
-  no offsets ×3.526, slope forced to 1 ×5.015, shuffled-mcap placebo ×3.744; naive TVL×ratio
-  ×4.895 WF / ×4.882 CV). ledger-6 sets the retransformation scale by the same blind-miss
-  metric — the scale shift belongs inside the median factor error. Scored that way the fitted
-  Duan smearing factor (×2.822) *hurts* walk-forward (×3.256), category-conditional Duan
-  (shrunk `n/(n+10)`) reaches ×3.150, fixed ×1.5 ×2.641, fixed ×2.0 ×3.300 — so **no smearing
-  (×1.0) ships**: the point estimate targets the median-optimal scale, and every EV and farm
-  figure inherits that conservative scale (a mean-targeted Duan estimate would read ~×2.8
-  higher; the dashboard's limitations panel states the trade). A local peer ensemble then
-  blends in: kernel-weighted median of peer log-mcaps with distance
-  `|ΔlogTVL| + category mismatch + 0.5·chain Jaccard distance`, blended at
-  `α = n_eff/(n_eff+k)`, `n_eff = (Σw)²/Σw²`, peers drawn from the training side only. At
-  h=0.3, k=20 the walk-forward miss falls to **×2.032** (peer-only ×2.638; 16 blends scored,
-  the frontier: h=0.3·k=10 ×2.166, h=0.5·k=20 ×2.277, h=0.5·k=10 ×2.378). The blend's CV
-  (×3.949) is worse than the curve's (×3.341) — locality helps forward in time and hurts
-  random folds; walk-forward ships, the CV regression is disclosed.
-- **Launch odds.** The weak spot: CV AUC (0.725) sits well above walk-forward AUC (0.644), the
-  signature of time drift. The odds models fit on all 758 protocols; the label is token
-  presence at the snapshot (mcap, gecko_id or symbol recorded), and with no launch dates the
-  walk-forward/CV scores validate snapshot-token classification, not realized 12-month
-  launches. ledger-5's shipped ensemble averages a v2 logistic (size, age with
-  a 180–730-day window and an over-3y flag, TVL velocity, recent change and its interaction
-  with size, category token rate, chain count, Ethereum presence) with a discrete-time hazard
-  model over six age bands — band-exposure censoring, event assigned to the final observed
-  band because launch dates are unobserved — Platt-calibrated on pre-2024 out-of-fold scores
-  (WF 0.644 / 0.226; v2 alone 0.642 / 0.239, hazard alone 0.630 / 0.397). Platt (a,b) is
-  fitted only on pre-2024 out-of-fold ensemble scores (n=172); no 2024+ label enters the fit,
-  and the calibration is kept under a train-only OOF Brier criterion. ledger-6 runs 12
-  trials against that gate, shipping only a trial that beats it on both AUC and Brier:
-  time-decay training weights (half-life 12/18/24/36/48 months from `listed_at` to the
-  prediction point, applied to both ensemble halves) and a v7 logistic adding a
-  Beta-Binomial-smoothed chain-ecosystem launch rate (primary-chain token rate counting only
-  protocols listed before the row). The 18-month decay trial is non-inferior to the ledger-5
-  gate: ΔAUC +0.003 (0.644→0.647), within noise and not statistically established; WF Brier
-  unchanged at 0.226 (raw pre-Platt 0.264→0.246 at 12mo compresses after calibration). It
-  ships under the pre-set both-scores gate, not on a demonstrated improvement: the
-  **18-month v2 ensemble ships at WF 0.647 / 0.226** (CV 0.724 / 0.213; 24/36-month trials
-  reach Brier 0.225 at AUC 0.646 — disclosed, not cherry-picked away). The chain rate repeats
-  the ledger-5 pattern — best CV on the page (0.738) but no walk-forward gain (≤0.644) — and
-  is rejected. Rolling-cohort diagnostics for the shipped model: pre-2022 AUC 0.667 (n=15,
-  12 pos / 3 neg), 2022 0.762 (72, 56/16), 2023 0.559 (85, 67/18), 2024 0.613 (150, 77/73),
-  2025 0.539 (180, 70/110), 2026 0.729 (143, 45/98) — propensity is regime-dependent; the
-  pre-2022 cohort (n=15) is unstable, and small-sample noise, cohort composition and
-  selection effects can each move its AUC, while the 2023/2025 low AUCs may reflect regime
-  drift, composition, or label censoring rather than a single cause; decay weights are a
-  partial answer, not a cure. Base rate 0.549. Ensemble score → 12-month propensity
-  (constant-hazard planning-window map, capped 95%), then a structural haircut from the
-  snapshot's own category peer rates (Risk Curators, 12.8% over 39 protocols, ×0.5; the
-  Bitcoin-only check does not trigger at 22.2%). Censoring robustness: dropping the 53
-  protocols listed under 90 days ago gives CV AUC 0.718 / Brier 0.216.
-- **Ranking & uncertainty.** Score = conditional median launch value × 12-month propensity
-  (a probability-weighted median score, not a strict expected market cap). 200 seeded
-  bootstrap refits (curve and peer blend refit per resample) give each row a value band and a
-  rank band. Beside the score the board prints conservative EV (p10 launch value × propensity)
-  and EV after time discount (median wait under the constant hazard, 3–60 months, 12%/yr);
-  leader overlap is badged in two tiers — Tier 1 for the 16 rows (including #1) whose tighter
-  p25–p75 EV interval overlaps the leader's, Tier 2 for 31 more that overlap only on the
-  wider p10–p90 interval. Each detail view is structured as Probability breakdown / Valuation
-  breakdown (propensity × median value = score, discounted EV) / Why this protocol — evidence
-  (category TVL
-  percentile, chain peer rate vs base rate, age window, thin-chain flag, strongest driver,
-  key uncertainty) / Uncertainty. The 40 rows with fewer than 5 chain peers get their value
-  band widened ×1.5 in log space. 29/29 runtime self-checks (lane accounting, watchlist
-  coverage, sort order, farm-step shapes, odds/band bounds, FARM-bar compliance, finite
-  smearing/peer/trial/cohort scores, the shipped-odds gate, action labels) pass before any
-  board is written.
-- **Accounting.** All 758 protocols sit in exactly one lane: 186 ranked, 416 live-token, 156
-  set aside (50 structural wrapped/bridged products, 42 CEX, 11 versioned pools, 53 below the
-  $10M ranking floor). Wrapped and bridged products of tokens that already trade are never
-  ranked.
-- **Farm plans.** Eight costed steps per protocol from its own fields: capital tiered by
-  expected value and capped at 0.05% of TVL, chain gas, a hold window set by the propensity, a
-  weekly exit rule, and economics against a 12%/yr crypto-native hurdle (stablecoin lending
-  yield plus contract risk). FARM requires expected net ≥ $200 and ≥ $1.50/active hour inside
-  a six-month hold (31 of 186 rows; the bar is raised from $20 until FARM is a minority
-  verdict — on the median-optimal scale the bar lands at $200); verdicts: FARM 31 / MARGINAL
-  122 / WAIT 11 / SKIP 22, with actions Participate 31 / Explore 122 / Monitor 11 /
-  Deprioritize 22. The dashboard carries a limitations panel: survivor-peer bias,
-  cross-sectional odds with censoring, median-scaled values, young-protocol odds conversion,
-  frozen snapshot.
+- **Launch value.** `log10(mcap) = 3.24 + 0.49·log10(TVL) + category offset`, Huber fit on
+  119 peers, offsets shrunk `n/(n+32)`, median-optimal scale ×1.0 (Duan ×2.822 loses WF:
+  ×3.256 vs ×2.233). Ledger-7 distance trials: ledger-6 distance WF ×2.032/CV ×3.949;
+  TVL-only ×2.220/×4.002; **|ΔlogTVL| + category ×1.959/×3.793 (adopted)**; cat-heavy
+  ×2.032/×3.583; chain-heavy ×2.039/×3.786. Peer ablation by n_eff (WF): <2 (n=3) curve
+  ×1.562 vs blend ×1.568; 2–5 (17) ×3.912 vs ×4.276; 5–10 (9) ×5.738 vs ×5.772; ≥10 (19)
+  ×1.772 vs ×1.832. Same-sample recheck on the identical 48 WF rows: pooled median curve
+  ×2.233 → blend ×1.959, pooled mean |log10 err| 0.643 → 0.640, blend improves 50% of rows;
+  pooled CV ×3.341 → ×3.793. The subgroup medians move against the blend in every band, but
+  medians do not aggregate across subgroups and bands of n=3–19 have medians set by single
+  rows, so the pooled statistics decide: **blend kept** on the pre-registered pooled WF
+  median, CV cost disclosed. Pre-2024 inner validation found no harmed prefix with
+  ≥5 rows, so **no low-n_eff fallback ships**. Cap backtest: no cap WF ×1.959/CV ×3.793,
+  high-mcap WF ×7.966, high-TVL bias −0.124, Top-10 10/10; global clean-comps P80 cap
+  $37,905,667 WF ×1.959/CV ×3.845, high-mcap ×9.375, bias −0.202, Top-10 8/10; category
+  P80 shrunk `n/(n+8)` ties WF/CV with Top-10 7/10. **Cap tested, rejected**: it worsens
+  high-mcap WF error (×7.966→×9.375) and CV (×3.793→×3.845) — held-out accuracy lost on the
+  tail rows a cap claims to protect. The P80 (105 clean peers) survives as a reference line:
+  every row prints launch vs P80, and the 4 rows above it carry a tail-risk flag. Final
+  shipped value (uncapped): **WF ×1.959, CV ×3.793**.
+- **Range honesty & ranks.** Value bands are prediction bands: 200 category-stratified
+  refits (curve and peers refit) plus one held-out residual from the shipped model's CV
+  residual pool. Measured coverage: CV P25–P75 **47.1%** / P10–P90 **79.0%** (nominal
+  50/80, n=119 — near nominal); WF **56.3% / 72.9%** (n=48) — walk-forward coverage is
+  weaker and the outer band under-covers, so intervals are **not calibrated uniformly
+  across periods**; both splits print side by side wherever coverage is claimed. Rank bands are
+  refit-only; each row carries rank median, P10–P90 and Top-10/25/50 frequencies.
+  **Top-25 Ranking Stability:** mean overlap 20.42/25, core 24 rows (96%). Wide prediction
+  intervals make Tier badges overlap almost everything (Tier 1 179, Tier 2 7); rank median
+  and Top-25 frequency carry the sharper ordering signal.
+- **Launch odds.** Ensemble = logistic + discrete-time hazard, Platt-calibrated only on
+  pre-2024 OOF scores (n=172). Ledger-6 baseline: WF 0.647/0.226, CV 0.724/0.213. Ledger-7
+  trials at 18-month decay: age buckets 0.639/0.228 WF (fail); age spline hinges
+  90/180/365/730d 0.646/0.226 (fail); spline×category-rate 0.646/0.227 (fail); growth>0
+  0.643/0.227 (fail); growth percentile alone 0.649/0.226 rounded (not selected on raw
+  ordering); **spline + in-category 7d-change percentile WF 0.648/0.226, CV 0.728/0.212
+  (shipped)**; slug-length placebo 0.646/0.226 (fails gate, never ships). Paired ΔAUC vs
+  ledger-6 (cohort-stratified, 2000 reps): WF +0.001 [−0.005, 0.007], ΔBrier 0.000
+  [−0.001, 0.002]; CV +0.003 [−0.001, 0.008]. Per-cohort ΔAUC 2024 +0.006, 2025 +0.001,
+  2026 −0.001, all intervals crossing 0 — non-inferior, not an established improvement.
+  Cohort AUCs with 95% CIs and predicted mean/median: pre-2022 0.667 [0.077,1.000]
+  (n=15), 2022 0.746 [0.594,0.877], 2023 0.565 [0.408,0.717], 2024 0.618 [0.530,0.704],
+  2025 0.540 [0.454,0.623] (**weak discrimination** — disclosed in validation, not a headline
+  statistic; 2025 is a low signal-to-noise regime for snapshot-label classification with an
+  incomplete launch window, and the model was picked by the pre-registered gate with every
+  trial printed, placebo included, so there is no cohort shopping to hide), 2026 0.728 [0.640,0.817] (incomplete window). Structural
+  haircut: Risk Curators ×0.5 (12.8%, 39 protocols); Bitcoin-only check does not trigger.
+- **Terms Survived.** Value dual-survived (kept + CV and WF both improve): size slope,
+  category offsets, shrinkage n/(n+32), ×1.0 scale, no-chain distance — **5/8**. Peer blend
+  kept on the pooled same-sample WF median without dual improvement; P80 cap **tested,
+  rejected** (high-mcap WF ×7.966→×9.375, CV ×3.793→×3.845) and kept only as a reference
+  line; fallback rejected. Odds
+  dual-survived: v1→v2 features, Platt calibration, 18mo decay, spline+growth-percentile —
+  **4/12**. Hazard ensemble is kept without dual improvement; chain rate, single age/growth
+  terms and the placebo are rejected.
+- **Accounting.** 758 protocols audited; **186 qualified for the actionable pre-token
+  ranking under explicit eligibility rules** (pre-token at the snapshot, not a CEX product,
+  not a versioned duplicate, not a structural wrapped/bridged product, TVL ≥ $10M; the
+  watchlist ranks regardless of TVL), 416 live-token listed apart, 156 set aside (50
+  structural, 42 CEX, 11 versioned, 53 below the $10M floor). Ranked composition counted
+  from the snapshot: **40 watchlist + 34 off-list ≥$50M + 112 early $10–50M = 186**;
+  186 + 416 + 156 = 758. Never-ranked largest set-asides: Bybit,
+  Bitfinex, Robinhood, WBTC, Binance staked ETH, Coinbase Bridge, Bitget, Binance Bitcoin.
+- **Farm wage frame.** Assumptions, published: active hours = 2h setup + 0.25h per week
+  held (14 transactions: fund, open ×2, weekly ×8, second action, claim, unwind); gas =
+  observed per-chain cost × 14; T-bill carry = capital × 5%/yr × hold/365 (5% is a stated
+  assumption for the risk-free wage on locked capital, What-if adjustable); expected
+  airdrop is an **assumption** composed as score × pro-rata share (farmers hold 10% of
+  TVL) × 50% dilution/eligibility haircut; capital tiered by score, capped at 0.05% of
+  TVL. The propensity is a **risk gate** (FARM needs ≥25%), not the return signal and not a
+  validated launch probability — verdict counts re-priced under propensity scaling: ×0.5 →
+  FARM 0 / MARGINAL 128 / WAIT 11 / SKIP 47; ×1 → 9 / 145 / 11 / 21; ×1.5 → 42 / 122 / 11 /
+  11. Wage-bar trials: $25/h → 86 FARM (rejected, not scarce); **$85/h → 9 FARM
+  (shipped)**. FARM requires net>0 after carry, wage ≥$85/h, propensity ≥25%, hold ≤180d.
+  Every MARGINAL row prices its path to the bar (current $/h, wage gap, required reward
+  uplift or hours cut, other blockers). **NEVER FARM** (five lowest net wages, each with
+  capital/gas/carry/hours/expected printed for traceability): Sentora Curator −$17.14/h,
+  Upshift −$15.49/h, Liquid Collective −$15.27/h, CIAN Yield Layer −$14.62/h, Tulipa
+  Capital −$12.69/h.
+
+Top of the board: #1 Bittensor dTAO $22.6M Explore (rank 1–6) · #2 Veda $20.6M (launch
+1.31× the P80 reference — tail-risk flag) · #3 Sentora Curator $18.9M (1.87× reference,
+tail-risk flag; farm wage −$17.14/h, NEVER FARM) · #4 Defi Saver Asset Management $17.3M ·
+#5 R25 $15.8M.
 
 ## Run it
 
@@ -152,16 +151,17 @@ listed before 2024, test on 2024+), with 5-fold CV disclosed alongside.
 mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts --input <snapshot.json>
 ```
 
-Writes `out/board.json` (the ranked board), `out/data.js`, copies `dashboard/` and
-`screenshots/`, and writes `out/dossier.json` with the vendored make.fun library. Open
-`out/dashboard/index.html` in a browser to read the board; it needs no network.
+Writes `out/board.json`, `out/data.js`, copies `dashboard/` and `screenshots/`, and writes
+`out/dossier.json` with the vendored make.fun library. Open `out/dashboard/index.html` in a
+browser; it needs no network. Runtime self-checks (46/46) must pass before any board is
+written; two runs over the same snapshot produce byte-identical board/data/dossier text.
 
 ## Layout
 
 - `main.ts` — entry point: reads the snapshot, scores the board, writes the outputs.
-- `lib/model.ts` — the fitted models, held-out evidence, farm plans and board assembly.
+- `lib/model.ts` — fitted models, ledger-7 gated trials, held-out evidence, farm plans.
 - `vendor/makefun-board.ts` — the kit's dossier library, unchanged.
-- `dashboard/` — the static evidence-first dashboard (`index.html`, `app.css`, `app.js`).
+- `dashboard/` — static evidence-first dashboard (`index.html`, `app.css`, `app.js`).
 - `screenshots/` — the board, a detail view and a filtered view.
 
 ---

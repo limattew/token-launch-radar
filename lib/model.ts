@@ -2,6 +2,29 @@
 // sealed snapshot alone (no network, no hand-set constants per protocol), and every model term is
 // kept only with held-out evidence printed beside it.
 //
+// ledger-7 adds pre-registered adoption gates on top of the shipped ledger-6 model: a value
+// change (peer-distance variant, low-n_eff fallback, P80 value cap) ships only if walk-forward
+// miss stays at or under x2.032 and CV miss at or under x3.949; an odds change (age buckets,
+// age spline hinges, growth terms) ships only at WF AUC >= 0.647, WF Brier <= 0.226,
+// CV AUC >= 0.714, CV Brier <= 0.220. Every trial, kept or rejected, is printed. New honesty
+// layers: stratified-bootstrap range-coverage measurement, bootstrap rank frequencies with a
+// Top-25 stability summary, a paired-bootstrap delta-AUC against ledger-6, per-cohort AUC
+// intervals, a terms-survived table (each term's LOO/CV and walk-forward deltas), and a farm
+// wage frame (gas + 5%/yr T-bill carry on locked capital, FARM priced per active hour).
+//
+// Review-fix pass (four-party review of the first ledger-7 build, before any submission):
+// the P80 cap is removed from the shipped value model — it left WF unchanged but worsened
+// high-mcap WF error (x7.966 -> x9.375) and CV (x3.793 -> x3.845), so it survives only as a
+// printed reference line with a tail-risk flag on rows above it. The peer blend is rechecked
+// on the identical walk-forward sample (pooled median and mean beside the n_eff subgroup
+// medians) and kept or dropped on that pooled evidence. Odds output is labeled a
+// tokenization propensity score for 12-month planning (a relative prioritization signal, not
+// a validated forward launch probability), the score a probability-weighted conditional
+// median score; in the farm frame the propensity is a risk gate, not the return signal.
+// MARGINAL rows print their numeric path to the wage bar, and the farm assumptions block
+// (hours model, gas, carry source and formula, airdrop composition, propensity sensitivity)
+// is published with the verdicts.
+//
 // Two fitted models, every term kept only with held-out evidence printed beside it:
 //   Value:  log10(mcap) = size curve in log10(tvl) + category offset, Huber-IRLS on the 119
 //           live-token peers (mcap>0, tvl>0, not CEX), scored by 5-fold CV and a
@@ -76,13 +99,22 @@ export interface Snapshot {
   watchlist: string[];
 }
 
-export const MODEL_VERSION = 'ledger-6';
+export const MODEL_VERSION = 'ledger-7';
 export const LIVE_ROWS = 24;
 export const BOARD_CAP = 260;
 export const RANK_FLOOR_USD = 10_000_000;
 const BOOTSTRAPS = 200;
-/** Crypto-native hurdle on locked farm capital: stablecoin lending yield plus contract risk. */
+/** Crypto-native hurdle on locked farm capital: stablecoin lending yield plus contract risk.
+ *  Still prices the time discount on EV; farm carry moved to the T-bill frame in ledger-7. */
 const HURDLE = 0.12;
+/** T-bill carry on locked farm capital (ledger-7 wage frame; a stated user assumption,
+ *  adjustable in the dashboard What-if panel). */
+const CARRY_RATE = 0.05;
+/** ledger-7 pre-registered adoption gates, fixed before any v7 trial ran. A value change
+ *  ships only at or under the ledger-6 shipped misses; an odds change only at or past the
+ *  ledger-6 shipped scores with a small CV allowance. */
+const VALUE_GATE = { wf: 2.032, cv: 3.949 };
+const ODDS_GATE7 = { wf_auc: 0.647, wf_brier: 0.226, cv_auc: 0.714, cv_brier: 0.220 };
 const DAY_MS = 86_400_000;
 const WF_SPLIT = '2024-01-01';
 
@@ -120,6 +152,10 @@ export interface BoardRow {
     value_p90_usd: number;
     rank_p10: number;
     rank_p90: number;
+    rank_median: number;
+    rank_top10_freq: number;
+    rank_top25_freq: number;
+    rank_top50_freq: number;
     conservative_ev_usd: number;
     tier: 0 | 1 | 2;
     chain_peer_rate: number | null;
@@ -133,8 +169,16 @@ export interface BoardRow {
     farm_capital_usd: number;
     farm_expected_usd: number;
     farm_costs_usd: number;
+    farm_gas_usd: number;
+    farm_carry_usd: number;
+    farm_active_hours: number;
     farm_net_usd: number;
     farm_net_usd_per_hour: number;
+    farm_wage_gap_per_hour: number | null;
+    farm_reward_uplift_pct: number | null;
+    farm_hours_cut_pct: number | null;
+    p80_ref_usd: number;
+    launch_vs_p80_ref: number;
     hold_days: number;
   };
   farm_steps: string[];
@@ -151,15 +195,18 @@ export interface RadarRow {
   chain_peer_rate: number | null; chain_peer_n: number; chain_thin: boolean;
   value_p10: number; value_p25: number; value_p75: number; value_p90: number;
   rank_p10: number; rank_p90: number;
+  rank_median: number; rank_top10_freq: number; rank_top25_freq: number; rank_top50_freq: number;
+  peer_dist_min: number | null; cat_peer_n: number; peer_fallback: boolean;
   conservative_ev_usd: number; tier: 0 | 1 | 2;
   wait_months: number; discount_factor: number; discounted_ev_usd: number;
   verdict: string; action: string; watchlist: boolean;
   size_value_usd: number; offset_mult: number; smearing: number;
   peer_value_usd: number | null; peer_alpha: number; peer_n_eff: number;
+  p80_ref_usd: number; launch_vs_p80_ref: number; above_p80_ref: boolean;
   tvl_pct_category: number;
   drivers: { label: string; push: number }[];
   peers: PeerRef[];
-  farm: { capital: number; gas_total: number; expected: number; costs: number; net: number; per_hour: number; hold_days: number; user_share: number; steps: string[] };
+  farm: { capital: number; gas_total: number; carry: number; active_hours: number; expected: number; costs: number; net: number; per_hour: number; hold_days: number; user_share: number; wage_gap_per_hour: number | null; reward_uplift_pct: number | null; hours_cut_pct: number | null; blockers: string[]; steps: string[] };
 }
 
 export interface LiveRow {
@@ -194,7 +241,50 @@ export interface OddsTrial6Score {
   platt_kept: boolean; kept: boolean; note: string;
 }
 
-export interface CohortScore { cohort: string; n: number; pos: number; auc: number | null; brier: number; source: string }
+export interface CohortScore {
+  cohort: string; n: number; pos: number; auc: number | null; brier: number; source: string;
+  auc_lo: number | null; auc_hi: number | null; pred_mean: number; pred_median: number; incomplete: boolean;
+}
+
+export interface CapTrialScore {
+  id: string; label: string; cap_usd: number;
+  wf_miss: number; cv_miss: number;
+  wf_high_mcap_err: number; cv_high_mcap_err: number;
+  wf_high_tvl_bias: number; cv_high_tvl_bias: number;
+  top10_overlap: number; kept: boolean; note: string;
+}
+
+export interface DistanceTrialScore { id: string; label: string; wf_miss: number; cv_miss: number; kept: boolean }
+
+export interface PeerAblationGroup { group: string; n: number; curve_miss: number; blend_miss: number }
+
+export interface PeerSameSample {
+  n: number;
+  curve_miss: number; blend_miss: number;
+  curve_mean_abs_log: number; blend_mean_abs_log: number;
+  blend_improved_share: number;
+  cv_curve_miss: number; cv_blend_miss: number;
+  blend_kept: boolean; note: string;
+}
+
+export interface FarmSensitivityRow { propensity_factor: number; farm_n: number; marginal_n: number; wait_n: number; skip_n: number }
+
+export interface OddsTrial7Score {
+  id: string; label: string;
+  cv_auc: number; cv_brier: number; wf_auc: number; wf_brier: number;
+  kept: boolean; note: string;
+}
+
+export interface TermScore {
+  term: string; loo_before: number; loo_after: number; wf_before: number; wf_after: number;
+  kept: boolean; dual: boolean; note: string;
+}
+
+export interface OddsTermScore {
+  term: string;
+  cv_before: number; cv_after: number; wf_before: number; wf_after: number;
+  kept: boolean; dual: boolean; note: string;
+}
 
 export interface Evidence {
   peer_n: number;
@@ -224,12 +314,43 @@ export interface Evidence {
   odds_cohorts: CohortScore[];
   odds_half_life: number | null;
   odds_gate: { wf_auc: number; wf_brier: number };
+  // ledger-7 evidence
+  value_gate: { wf: number; cv: number };
+  cap_trials: CapTrialScore[];
+  cap_shipped: string;
+  p80_reference: { cap_usd: number; clean_n: number; above_n: number; note: string };
+  peer_ablation: PeerAblationGroup[];
+  peer_same_sample: PeerSameSample;
+  distance_trials: DistanceTrialScore[];
+  peer_fallback: { tau: number | null; note: string };
+  range_honesty: {
+    cv: { p25_p75: number; p10_p90: number; n: number };
+    wf: { p25_p75: number; p10_p90: number; n: number };
+  };
+  odds_gate7: { wf_auc: number; wf_brier: number; cv_auc: number; cv_brier: number };
+  odds_trials7: OddsTrial7Score[];
+  odds_shipped7: string;
+  delta_auc: {
+    wf: { d_auc: number; lo: number; hi: number; d_brier: number; b_lo: number; b_hi: number };
+    cv: { d_auc: number; lo: number; hi: number; d_brier: number; b_lo: number; b_hi: number };
+    cohorts: { cohort: string; d_auc: number | null; lo: number | null; hi: number | null; valid: number }[];
+  };
+  rank_stability: { mean_overlap: number; core_n: number; core_share: number };
+  farm_wage_bar: number; carry_rate: number;
+  farm_bar_trials: { bar: number; farm_n: number; kept: boolean }[];
+  never_farm: { slug: string; name: string; per_hour: number; net: number; reason: string; capital: number; gas_total: number; carry: number; active_hours: number; expected: number; costs: number; hold_days: number }[];
+  farm_sensitivity: FarmSensitivityRow[];
+  composition: { watchlist: number; off_list: number; early: number; floor_usd: number };
+  never_ranked: { name: string; tvl_usd: number; reason: string }[];
+  value_terms: TermScore[];
+  odds_terms: OddsTermScore[];
+  terms_survived: { value: { survived: number; total: number }; odds: { survived: number; total: number } };
   self_checks: { passed: number; total: number; labels: string[] };
   censoring: { removed_n: number; missing_age_n: number; kept_n: number; cv_auc: number; cv_brier: number };
   tier1_n: number; tier2_n: number; chain_thin_n: number;
   haircuts: { category: string; n: number; rate: number; multiplier: number }[];
   bitcoin_check: { n: number; with_token: number; rate: number; applied: boolean };
-  farm_net_bar: number; hurdle_rate: number;
+  farm_wage_bar: number; carry_rate: number; hurdle_rate: number;
   offsets: { category: string; offset: number; n: number }[];
   odds_coefs: { label: string; coef: number }[];
 }
@@ -240,7 +361,7 @@ export interface RadarData {
   as_of: string; source: string; floor_usd: number;
   model_version: string;
   watchlist_size: number; board_size: number; early_size: number; live_size: number;
-  farm_net_bar: number; hurdle_rate: number;
+  farm_wage_bar: number; carry_rate: number; hurdle_rate: number;
   lanes: Lanes; evidence: Evidence;
   integrity: {
     dataset_sha256: string; build_sha256: string; model_version: string; as_of: string;
@@ -573,6 +694,9 @@ const PEER_A = 1;
 const PEER_B = 1;
 const PEER_C = 0.5;
 
+interface PeerDist { a: number; b: number; c: number }
+const SHIPPED_DIST: PeerDist = { a: PEER_A, b: PEER_B, c: PEER_C };
+
 function jaccardDist(a: string[], b: string[]): number {
   const sa = new Set(a);
   const sb = new Set(b);
@@ -583,15 +707,16 @@ function jaccardDist(a: string[], b: string[]): number {
   return union === 0 ? 0 : 1 - inter / union;
 }
 
-interface PeerPrediction { logValue: number; nEff: number }
+interface PeerPrediction { logValue: number; nEff: number; minDist: number }
 
-function peerPredictLog(trainPeers: Peer[], tvl: number, cat: string | null, chains: string[], h: number): PeerPrediction {
+function peerPredictLog(trainPeers: Peer[], tvl: number, cat: string | null, chains: string[], h: number, dist: PeerDist = SHIPPED_DIST): PeerPrediction {
   const x = Math.log10(Math.max(tvl, 1));
   const c = cat ?? 'Uncategorized';
   const weighted = trainPeers.map((q) => {
-    const d = PEER_A * Math.abs(x - q.x) + PEER_B * (q.cat === c ? 0 : 1) + PEER_C * jaccardDist(chains, q.p.chains);
-    return { y: q.y, w: Math.exp(-d / h) };
+    const d = dist.a * Math.abs(x - q.x) + dist.b * (q.cat === c ? 0 : 1) + dist.c * jaccardDist(chains, q.p.chains);
+    return { y: q.y, w: Math.exp(-d / h), d };
   });
+  const minDist = weighted.reduce((m, q) => Math.min(m, q.d), Infinity);
   const sumW = weighted.reduce((s, q) => s + q.w, 0);
   const sumW2 = weighted.reduce((s, q) => s + q.w * q.w, 0);
   const nEff = sumW2 > 0 ? (sumW * sumW) / sumW2 : 0;
@@ -602,21 +727,36 @@ function peerPredictLog(trainPeers: Peer[], tvl: number, cat: string | null, cha
     cum += q.w;
     if (cum >= sumW / 2) { logValue = q.y; break; }
   }
-  return { logValue, nEff };
+  return { logValue, nEff, minDist: Number.isFinite(minDist) ? minDist : 0 };
 }
+
+interface PeerCfg { h: number; k: number; dist: PeerDist; fallbackTau: number | null }
+
+interface CapSpec { mode: 'global' | 'cat'; global: number; byCat: Map<string, number> }
 
 interface ValueModel {
   fit: ValueFit;
-  peer: { h: number; k: number; peers: Peer[] } | null;
+  peer: ({ peers: Peer[] } & PeerCfg) | null;
+  cap: CapSpec | null;
 }
 
-/** Shipped launch value: global curve (+ scale), blended toward the local peer median when shipped. */
+/** Shipped launch value: global curve (+ scale), blended toward the local peer median when
+ *  shipped (rows under the fallback n_eff threshold stay on the curve), then the value cap. */
 function modelLaunchValue(vm: ValueModel, tvl: number, cat: string | null, chains: string[]): number {
   const globalLog = predictLogScaled(vm.fit, tvl, cat);
-  if (vm.peer === null) return Math.pow(10, globalLog);
-  const pp = peerPredictLog(vm.peer.peers, tvl, cat, chains, vm.peer.h);
-  const alpha = pp.nEff / (pp.nEff + vm.peer.k);
-  return Math.pow(10, alpha * pp.logValue + (1 - alpha) * globalLog);
+  let value = Math.pow(10, globalLog);
+  if (vm.peer !== null) {
+    const pp = peerPredictLog(vm.peer.peers, tvl, cat, chains, vm.peer.h, vm.peer.dist);
+    if (vm.peer.fallbackTau === null || pp.nEff >= vm.peer.fallbackTau) {
+      const alpha = pp.nEff / (pp.nEff + vm.peer.k);
+      value = Math.pow(10, alpha * pp.logValue + (1 - alpha) * globalLog);
+    }
+  }
+  if (vm.cap !== null) {
+    const cap = vm.cap.mode === 'cat' ? (vm.cap.byCat.get(cat ?? 'Uncategorized') ?? vm.cap.global) : vm.cap.global;
+    value = Math.min(value, cap);
+  }
+  return value;
 }
 
 /** Human-readable fitted curve for the evidence panel, from the shipped fit's own coefficients. */
@@ -672,9 +812,9 @@ function wfValue(peers: Peer[], opts: ValueOptions): { miss: number; baselineMis
 }
 
 /** Blended log prediction for one peer row: alpha toward the kernel peer median, rest global. */
-function blendedLog(fit: ValueFit, trainPeers: Peer[], q: Peer, h: number, k: number): number {
+function blendedLog(fit: ValueFit, trainPeers: Peer[], q: Peer, h: number, k: number, dist: PeerDist = SHIPPED_DIST): number {
   const globalLog = predictLogScaled(fit, q.p.tvl_usd, q.cat);
-  const pp = peerPredictLog(trainPeers, q.p.tvl_usd, q.cat, q.p.chains, h);
+  const pp = peerPredictLog(trainPeers, q.p.tvl_usd, q.cat, q.p.chains, h, dist);
   const alpha = pp.nEff / (pp.nEff + k);
   return alpha * pp.logValue + (1 - alpha) * globalLog;
 }
@@ -697,6 +837,195 @@ function evalPeerBlend(peers: Peer[], opts: ValueOptions, h: number, k: number, 
   return {
     cv_miss: blindMiss(errs),
     wf_miss: blindMiss(test.map((q) => q.y - blendedLog(fit, train, q, h, k))),
+  };
+}
+
+// ---------- ledger-7 value trials: distance contrasts, n_eff fallback, P80 cap ----------
+
+/** Clean comps: peers minus structural non-comparables (bridges, wrapped assets, exchange
+ *  staking products) — the set top entries fit and cap against. CEX peers never enter peersOf. */
+function cleanPeersOf(peers: Peer[]): Peer[] {
+  return peers.filter((q) => !isStructural(q.p));
+}
+
+type CapMode = 'none' | 'global' | 'cat';
+
+/** P80 cap from training peers only. 'cat' shrinks each category's P80 toward the global P80
+ *  in log10 space by n/(n+8); categories with under 2 clean comps take the global cap. */
+function computeCap(trainPeers: Peer[], mode: CapMode): CapSpec | null {
+  if (mode === 'none') return null;
+  const clean = cleanPeersOf(trainPeers);
+  const global = quantile(clean.map((q) => q.p.mcap_usd!), 0.8);
+  if (mode === 'global') return { mode, global, byCat: new Map() };
+  const byCat = new Map<string, number>();
+  const logGlobal = Math.log10(Math.max(global, 1));
+  const cats = new Map<string, number[]>();
+  for (const q of clean) {
+    const arr = cats.get(q.cat) ?? [];
+    arr.push(q.p.mcap_usd!);
+    cats.set(q.cat, arr);
+  }
+  for (const [cat, mcaps] of cats) {
+    const n = mcaps.length;
+    const logCat = n >= 2 ? Math.log10(Math.max(quantile(mcaps, 0.8), 1)) : logGlobal;
+    const w = n / (n + 8);
+    byCat.set(cat, Math.pow(10, w * logCat + (1 - w) * logGlobal));
+  }
+  return { mode, global, byCat };
+}
+
+interface ShippedValueEval {
+  wf_miss: number; cv_miss: number;
+  wf_high_mcap_err: number; cv_high_mcap_err: number;
+  wf_high_tvl_bias: number; cv_high_tvl_bias: number;
+}
+
+/**
+ * Held-out evaluation of a full shipped-value configuration (curve opts + peer config + cap
+ * mode) on the same 5-fold CV and walk-forward split as every other value trial. Caps and
+ * peer sets come from the training side only. Secondary diagnostics: median factor error on
+ * held-out peers whose actual mcap reaches the global cap, and median signed log error on
+ * held-out peers in the top TVL quartile (the cap's downward-bias guard).
+ */
+function evalShippedValue(peers: Peer[], opts: ValueOptions, peerCfg: PeerCfg | null, capMode: CapMode, seed: number): ShippedValueEval {
+  const runSplit = (train: Peer[], test: Peer[]): { errs: number[]; signed: { e: number; q: Peer }[] } => {
+    const vm: ValueModel = {
+      fit: fitValue(train, opts),
+      peer: peerCfg === null ? null : { ...peerCfg, peers: train },
+      cap: computeCap(train, capMode),
+    };
+    const signed = test.map((q) => ({ e: q.y - Math.log10(Math.max(modelLaunchValue(vm, q.p.tvl_usd, q.cat, q.p.chains), 1)), q }));
+    return { errs: signed.map((s) => s.e), signed };
+  };
+  const diagnostics = (signed: { e: number; q: Peer }[], train: Peer[]): { highMcap: number; highTvlBias: number } => {
+    const capRef = computeCap(train, 'global')!.global;
+    const high = signed.filter((s) => s.q.p.mcap_usd! >= capRef);
+    const tvlQ75 = quantile(train.map((q) => q.p.tvl_usd), 0.75);
+    const bigTvl = signed.filter((s) => s.q.p.tvl_usd >= tvlQ75);
+    return {
+      highMcap: high.length > 0 ? blindMiss(high.map((s) => s.e)) : 0,
+      highTvlBias: bigTvl.length > 0 ? median(bigTvl.map((s) => -s.e)) : 0,
+    };
+  };
+  const rand = rng(seed);
+  const order = shuffled(peers.map((_, i) => i), rand);
+  const cvSigned: { e: number; q: Peer }[] = [];
+  const cvDiag: { highMcap: number; highTvlBias: number }[] = [];
+  for (let f = 0; f < 5; f++) {
+    const testIdx = new Set(order.filter((_, i) => i % 5 === f));
+    const train = peers.filter((_, i) => !testIdx.has(i));
+    const test = peers.filter((_, i) => testIdx.has(i));
+    const r = runSplit(train, test);
+    cvSigned.push(...r.signed);
+    cvDiag.push(diagnostics(r.signed, train));
+  }
+  const wfTrain = peers.filter((q) => q.p.listed_at !== null && q.p.listed_at < WF_SPLIT);
+  const wfTest = peers.filter((q) => q.p.listed_at !== null && q.p.listed_at >= WF_SPLIT);
+  const wf = runSplit(wfTrain, wfTest);
+  const wfDiag = diagnostics(wf.signed, wfTrain);
+  return {
+    wf_miss: blindMiss(wf.errs),
+    cv_miss: blindMiss(cvSigned.map((s) => s.e)),
+    wf_high_mcap_err: wfDiag.highMcap,
+    cv_high_mcap_err: median(cvDiag.map((d) => d.highMcap)),
+    wf_high_tvl_bias: wfDiag.highTvlBias,
+    cv_high_tvl_bias: median(cvDiag.map((d) => d.highTvlBias)),
+  };
+}
+
+/** Category-stratified bootstrap resample: each category contributes its own peer count,
+ *  drawn with replacement inside the stratum (a singleton stratum contributes itself). */
+function resampleStratified(peers: Peer[], rand: () => number): Peer[] {
+  const strata = new Map<string, Peer[]>();
+  for (const q of peers) {
+    const arr = strata.get(q.cat) ?? [];
+    arr.push(q);
+    strata.set(q.cat, arr);
+  }
+  const out: Peer[] = [];
+  for (const arr of strata.values()) {
+    for (let i = 0; i < arr.length; i++) out.push(arr[Math.floor(rand() * arr.length)]!);
+  }
+  return out;
+}
+
+/**
+ * Range honesty: does the bootstrap band cover reality at its nominal rate? For each
+ * held-out peer, 200 stratified refits of the training side produce a prediction
+ * distribution; coverage is the share of held-out peers whose actual log-mcap falls inside
+ * the P25-P75 (nominal 50%) and P10-P90 (nominal 80%) bands. Measured separately on the
+ * walk-forward test peers and pooled over the 5 CV folds.
+ */
+/** Held-out residuals of the shipped configuration inside one peer set (5-fold CV): the
+ *  noise pool for prediction bands. In-sample residuals would flatter the bands, because
+ *  the peer blend prices each peer partly from itself. */
+function heldOutResiduals(peers: Peer[], opts: ValueOptions, peerCfg: PeerCfg | null, capMode: CapMode, seed: number): number[] {
+  const rand = rng(seed);
+  const order = shuffled(peers.map((_, i) => i), rand);
+  const out: number[] = [];
+  for (let f = 0; f < 5; f++) {
+    const testIdx = new Set(order.filter((_, i) => i % 5 === f));
+    const train = peers.filter((_, i) => !testIdx.has(i));
+    const test = peers.filter((_, i) => testIdx.has(i));
+    const vm: ValueModel = {
+      fit: fitValue(train, opts),
+      peer: peerCfg === null ? null : { ...peerCfg, peers: train },
+      cap: computeCap(train, capMode),
+    };
+    for (const q of test) out.push(q.y - Math.log10(Math.max(modelLaunchValue(vm, q.p.tvl_usd, q.cat, q.p.chains), 1)));
+  }
+  return out;
+}
+
+function rangeHonesty(peers: Peer[], opts: ValueOptions, peerCfg: PeerCfg | null, capMode: CapMode): {
+  cv: { p25_p75: number; p10_p90: number; n: number };
+  wf: { p25_p75: number; p10_p90: number; n: number };
+} {
+  const coverFor = (train: Peer[], test: Peer[], rand: () => number): { inner: number; outer: number; n: number } => {
+    const preds: number[][] = test.map(() => []);
+    // prediction band, not a confidence band: each replicate adds one held-out residual
+    // drawn from the training side's own CV residuals, so the interval prices outcome
+    // dispersion on top of refit uncertainty — the same construction the board bands use.
+    const noisePool = heldOutResiduals(train, opts, peerCfg, capMode, 86420);
+    for (let b = 0; b < BOOTSTRAPS; b++) {
+      const sample = resampleStratified(train, rand);
+      const vm: ValueModel = {
+        fit: fitValue(sample, opts),
+        peer: peerCfg === null ? null : { ...peerCfg, peers: sample },
+        cap: computeCap(sample, capMode),
+      };
+      test.forEach((q, i) => {
+        const noise = noisePool[Math.floor(rand() * noisePool.length)]!;
+        preds[i]!.push(Math.log10(Math.max(modelLaunchValue(vm, q.p.tvl_usd, q.cat, q.p.chains), 1)) + noise);
+      });
+    }
+    let inner = 0;
+    let outer = 0;
+    test.forEach((q, i) => {
+      const ps = preds[i]!;
+      if (q.y >= quantile(ps, 0.25) && q.y <= quantile(ps, 0.75)) inner++;
+      if (q.y >= quantile(ps, 0.1) && q.y <= quantile(ps, 0.9)) outer++;
+    });
+    return { inner, outer, n: test.length };
+  };
+  const wfTrain = peers.filter((q) => q.p.listed_at !== null && q.p.listed_at < WF_SPLIT);
+  const wfTest = peers.filter((q) => q.p.listed_at !== null && q.p.listed_at >= WF_SPLIT);
+  const wfCov = coverFor(wfTrain, wfTest, rng(24680));
+  const rand = rng(20261211);
+  const order = shuffled(peers.map((_, i) => i), rand);
+  let inner = 0;
+  let outer = 0;
+  let n = 0;
+  for (let f = 0; f < 5; f++) {
+    const testIdx = new Set(order.filter((_, i) => i % 5 === f));
+    const train = peers.filter((_, i) => !testIdx.has(i));
+    const test = peers.filter((_, i) => testIdx.has(i));
+    const c = coverFor(train, test, rng(24681 + f));
+    inner += c.inner; outer += c.outer; n += c.n;
+  }
+  return {
+    cv: { p25_p75: r3(inner / Math.max(n, 1)), p10_p90: r3(outer / Math.max(n, 1)), n },
+    wf: { p25_p75: r3(wfCov.inner / Math.max(wfCov.n, 1)), p10_p90: r3(wfCov.outer / Math.max(wfCov.n, 1)), n: wfCov.n },
   };
 }
 
@@ -741,12 +1070,26 @@ const ODDS_LABELS_V4 = [...ODDS_LABELS_V2, 'TVL percentile in category', 'catego
 const ODDS_LABELS_V5 = [...ODDS_LABELS_V2, '15-nearest-neighbour token rate'];
 const ODDS_LABELS_V6 = [...ODDS_LABELS_V2, 'TVL percentile in category', 'category TVL share', '15-nearest-neighbour token rate'];
 const ODDS_LABELS_V7 = [...ODDS_LABELS_V2, 'chain ecosystem launch rate'];
+const AGE_BUCKET_LABELS = ['age 90-365d', 'age 365-730d', 'age 730-1095d', 'age 1095d+'];
+const AGE_HINGE_LABELS = ['age hinge 90d', 'age hinge 180d', 'age hinge 365d', 'age hinge 730d'];
+const ODDS_LABELS_V8 = [...ODDS_LABELS_V2, ...AGE_BUCKET_LABELS];
+const ODDS_LABELS_V9 = [...ODDS_LABELS_V2, ...AGE_HINGE_LABELS];
+const ODDS_LABELS_V10 = [...ODDS_LABELS_V9, ...AGE_HINGE_LABELS.map((s) => `${s} x category rate`)];
+const ODDS_LABELS_V11 = [...ODDS_LABELS_V2, '7d growth positive'];
+const ODDS_LABELS_V12 = [...ODDS_LABELS_V2, '7d change percentile in category'];
+const ODDS_LABELS_V13 = [...ODDS_LABELS_V9, '7d change percentile in category'];
+const ODDS_LABELS_V14 = [...ODDS_LABELS_V2, 'slug length (placebo)'];
 const ODDS_LABELS_BY_VERSION: Record<number, string[]> = {
   1: ODDS_LABELS_V1, 2: ODDS_LABELS_V2, 3: ODDS_LABELS_V3,
   4: ODDS_LABELS_V4, 5: ODDS_LABELS_V5, 6: ODDS_LABELS_V6, 7: ODDS_LABELS_V7,
+  8: ODDS_LABELS_V8, 9: ODDS_LABELS_V9, 10: ODDS_LABELS_V10, 11: ODDS_LABELS_V11,
+  12: ODDS_LABELS_V12, 13: ODDS_LABELS_V13, 14: ODDS_LABELS_V14,
 };
 
-type OddsVersion = 1 | 2 | 3 | 4 | 5 | 6 | 7;
+type OddsVersion = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14;
+
+/** Age-spline knots (days) on the log10(age+30) scale the v2 log-age term already uses. */
+const AGE_KNOTS = [90, 180, 365, 730].map((d) => Math.log10(d + 30));
 
 /**
  * Time-decay training weights (ledger-6): a training protocol listed m months before the
@@ -932,7 +1275,21 @@ function oddsFeatures(protocols: SnapshotProtocol[], asOf: string, trainIdx: Set
       .slice(0, 15);
     const knnTok = neighbours.filter((q) => hasToken(protocols[q.j]!)).length;
     const knn = neighbours.length > 0 ? (knnTok + 5 * globalRate) / (neighbours.length + 5) : globalRate;
-    return { pct, share, knn };
+    // ledger-7 growth percentile: mid-rank percentile of change_7d among same-category
+    // reference rows with a recorded change (train-only / expanding pool, LOO by
+    // construction); a null change or an empty reference set reads the neutral 0.5.
+    let changePct = 0.5;
+    if (p.change_7d !== null) {
+      const refChanges = pool
+        .filter((j) => (protocols[j]!.category ?? 'Uncategorized') === c && protocols[j]!.change_7d !== null)
+        .map((j) => protocols[j]!.change_7d!);
+      if (refChanges.length > 0) {
+        const less = refChanges.filter((v) => v < p.change_7d!).length;
+        const equal = refChanges.filter((v) => v === p.change_7d!).length;
+        changePct = (less + 0.5 * equal) / refChanges.length;
+      }
+    }
+    return { pct, share, knn, changePct };
   });
   return protocols.map((p, i) => {
     const age = ages[i]!;
@@ -971,6 +1328,25 @@ function oddsFeatures(protocols: SnapshotProtocol[], asOf: string, trainIdx: Set
     if (version === 4) return [...v2, extraFeatures[i]!.pct, extraFeatures[i]!.share];
     if (version === 5) return [...v2, extraFeatures[i]!.knn];
     if (version === 6) return [...v2, extraFeatures[i]!.pct, extraFeatures[i]!.share, extraFeatures[i]!.knn];
+    // ledger-7 feature groups. Age buckets emit four dummies (the [0,90) bucket is the
+    // reference; an unknown age reads all-zero and the age-unknown flag carries it).
+    // Hinges bend the existing log10(age+30) term at 90/180/365/730 days; unknown ages
+    // evaluate at the median age, exactly as the base log-age term does.
+    const buckets = [
+      age !== null && age >= 90 && age < 365 ? 1 : 0,
+      age !== null && age >= 365 && age < 730 ? 1 : 0,
+      age !== null && age >= 730 && age < 1095 ? 1 : 0,
+      age !== null && age >= 1095 ? 1 : 0,
+    ];
+    const logAgeT = Math.log10((age ?? medAge) + 30);
+    const hinges = AGE_KNOTS.map((k) => Math.max(0, logAgeT - k));
+    if (version === 8) return [...v2, ...buckets];
+    if (version === 9) return [...v2, ...hinges];
+    if (version === 10) return [...v2, ...hinges, ...hinges.map((h) => h * rate)];
+    if (version === 11) return [...v2, p.change_7d !== null && p.change_7d > 0 ? 1 : 0];
+    if (version === 12) return [...v2, extraFeatures[i]!.changePct];
+    if (version === 13) return [...v2, ...hinges, extraFeatures[i]!.changePct];
+    if (version === 14) return [...v2, p.slug.length];
     return [
       ...v2,
       logTvl * window,
@@ -1387,6 +1763,112 @@ function brier(scores: number[], y: number[]): number {
   return scores.reduce((s, p, i) => s + (p - y[i]!) * (p - y[i]!), 0) / Math.max(scores.length, 1);
 }
 
+/** Mann-Whitney AUC in O(n log n) with mid-ranks for ties; NaN on a single-class sample.
+ *  Identical in value to the pairwise auc() above, fast enough for bootstrap replicates. */
+function aucFast(scores: number[], y: number[], idx: number[]): number {
+  const items = idx.map((i) => ({ s: scores[i]!, y: y[i]! }));
+  const n1 = items.reduce((s, q) => s + q.y, 0);
+  const n0 = items.length - n1;
+  if (n0 === 0 || n1 === 0) return NaN;
+  items.sort((a, b) => a.s - b.s);
+  let rankSumPos = 0;
+  let i = 0;
+  while (i < items.length) {
+    let j = i;
+    while (j + 1 < items.length && items[j + 1]!.s === items[i]!.s) j++;
+    const midRank = (i + 1 + j + 1) / 2;
+    for (let k = i; k <= j; k++) if (items[k]!.y === 1) rankSumPos += midRank;
+    i = j + 1;
+  }
+  return (rankSumPos - (n1 * (n1 + 1)) / 2) / (n0 * n1);
+}
+
+interface DeltaResult {
+  d_auc: number; lo: number; hi: number;
+  d_brier: number; b_lo: number; b_hi: number;
+  cohorts: { cohort: string; d_auc: number | null; lo: number | null; hi: number | null; valid: number }[];
+}
+
+/**
+ * Paired stratified bootstrap of (model B - model A) on identical rows: each replicate
+ * resamples with replacement inside every stratum and scores both models on the same
+ * resampled indices, so the delta distribution carries the pairing. Percentile intervals;
+ * identical models degenerate honestly to [0, 0]. Per-cohort deltas resample inside the
+ * cohort only and skip single-class replicates, reporting how many stayed valid.
+ */
+function pairedDelta(
+  scoresA: number[], scoresB: number[], y: number[],
+  strataOf: (i: number) => string, cohortOf: (i: number) => string | null,
+  seed: number, reps: number,
+): DeltaResult {
+  const all = scoresA.map((_, i) => i);
+  const strata = new Map<string, number[]>();
+  for (const i of all) {
+    const k = strataOf(i);
+    const arr = strata.get(k) ?? [];
+    arr.push(i);
+    strata.set(k, arr);
+  }
+  const stratumList = [...strata.values()];
+  const rand = rng(seed);
+  const dAucs: number[] = [];
+  const dBriers: number[] = [];
+  for (let b = 0; b < reps; b++) {
+    const idx: number[] = [];
+    for (const s of stratumList) {
+      for (let j = 0; j < s.length; j++) idx.push(s[Math.floor(rand() * s.length)]!);
+    }
+    const aA = aucFast(scoresA, y, idx);
+    const aB = aucFast(scoresB, y, idx);
+    if (!Number.isFinite(aA) || !Number.isFinite(aB)) continue;
+    dAucs.push(aB - aA);
+    let db = 0;
+    for (const i of idx) db += (scoresB[i]! - y[i]!) ** 2 - (scoresA[i]! - y[i]!) ** 2;
+    dBriers.push(db / idx.length);
+  }
+  const cohortNames = [...new Set(all.map(cohortOf).filter((c): c is string => c !== null))].sort();
+  const cohorts = cohortNames.map((c) => {
+    const rows = all.filter((i) => cohortOf(i) === c);
+    const point = aucFast(scoresB, y, rows) - aucFast(scoresA, y, rows);
+    const deltas: number[] = [];
+    for (let b = 0; b < reps; b++) {
+      const idx = rows.map(() => rows[Math.floor(rand() * rows.length)]!);
+      const aA = aucFast(scoresA, y, idx);
+      const aB = aucFast(scoresB, y, idx);
+      if (Number.isFinite(aA) && Number.isFinite(aB)) deltas.push(aB - aA);
+    }
+    const ok = deltas.length >= reps * 0.95 && Number.isFinite(point);
+    return {
+      cohort: c,
+      d_auc: Number.isFinite(point) ? r3(point) : null,
+      lo: ok ? r3(quantile(deltas, 0.025)) : null,
+      hi: ok ? r3(quantile(deltas, 0.975)) : null,
+      valid: deltas.length,
+    };
+  });
+  return {
+    d_auc: r3(aucFast(scoresB, y, all) - aucFast(scoresA, y, all)),
+    lo: r3(quantile(dAucs, 0.025)), hi: r3(quantile(dAucs, 0.975)),
+    d_brier: r3(brier(scoresB, y) - brier(scoresA, y)),
+    b_lo: r3(quantile(dBriers, 0.025)), b_hi: r3(quantile(dBriers, 0.975)),
+    cohorts,
+  };
+}
+
+/** Bootstrap 95% interval for one cohort's AUC under the shipped scores (1000 resamples
+ *  inside the cohort; single-class replicates skipped). */
+function cohortAucCi(scores: number[], y: number[], rows: number[], seed: number): { lo: number | null; hi: number | null } {
+  const rand = rng(seed);
+  const aucs: number[] = [];
+  for (let b = 0; b < 1000; b++) {
+    const idx = rows.map(() => rows[Math.floor(rand() * rows.length)]!);
+    const a = aucFast(scores, y, idx);
+    if (Number.isFinite(a)) aucs.push(a);
+  }
+  if (aucs.length < 950) return { lo: null, hi: null };
+  return { lo: r3(quantile(aucs, 0.025)), hi: r3(quantile(aucs, 0.975)) };
+}
+
 /** Lifetime token probability -> 12-month launch odds via a constant hazard. */
 function odds12(pLife: number, age: number | null): number {
   const years = Math.max((age ?? 365) / 365, 0.5);
@@ -1467,20 +1949,26 @@ function actionFor(p: SnapshotProtocol, capital: number, chain: string): string 
 }
 
 interface FarmPlan {
-  steps: FarmStep[]; capital: number; gas_total: number; expected: number;
-  costs: number; net: number; per_hour: number; hold_days: number; user_share: number; verdict: string;
+  steps: FarmStep[]; capital: number; gas_total: number; carry: number; active_hours: number;
+  expected: number; costs: number; net: number; per_hour: number; hold_days: number;
+  user_share: number; verdict: string;
+  wage_gap_per_hour: number | null; reward_uplift_pct: number | null;
+  hours_cut_pct: number | null; blockers: string[];
 }
 
 interface FarmEconomics {
-  capital: number; gas_total: number; expected: number; costs: number;
-  net: number; per_hour: number; hold_days: number; user_share: number; falling: boolean;
+  capital: number; gas_total: number; carry: number; active_hours: number;
+  expected: number; costs: number; net: number; per_hour: number;
+  hold_days: number; user_share: number; falling: boolean;
 }
 
 /**
- * Farm economics before the verdict: expected airdrop is the row's expected value times the
- * farmer's pro-rata share (farmers collectively holding 10% of TVL), halved for points dilution
- * and eligibility risk; costs are chain gas plus a 12%/yr crypto-native hurdle on the locked
- * capital (what the same dollars earn in stablecoin lending, plus contract risk).
+ * Farm economics in the ledger-7 wage frame. Three quantities stay separate: gas (observed
+ * per chain), T-bill carry on the locked capital at CARRY_RATE (a stated assumption, the
+ * risk-free wage the same dollars earn parked), and the expected airdrop (the model's
+ * estimate: score times the farmer's pro-rata share among farmers holding 10% of TVL,
+ * halved for points dilution and eligibility risk). Net after carry, divided by active
+ * hours (setup plus weekly touches over the hold), is the farmer's wage.
  */
 function farmEconomics(p: SnapshotProtocol, ev: number, p12: number): FarmEconomics {
   const chain = p.chains.length > 0 ? p.chains[0]! : 'Ethereum';
@@ -1492,27 +1980,26 @@ function farmEconomics(p: SnapshotProtocol, ev: number, p12: number): FarmEconom
   const gasTotal = txs * gas;
   const userShare = Math.min(capital / (p.tvl_usd * 0.1), 0.001);
   const expected = ev * userShare * 0.5;
-  const hurdle = capital * HURDLE * (hold / 365);
-  const costs = gasTotal + hurdle;
+  const carry = capital * CARRY_RATE * (hold / 365);
+  const costs = gasTotal + carry;
   const net = expected - costs;
   const activeHours = 2 + (hold / 7) * 0.25;
   return {
-    capital, gas_total: gasTotal, expected, costs, net,
+    capital, gas_total: gasTotal, carry, active_hours: activeHours, expected, costs, net,
     per_hour: net / activeHours, hold_days: hold, user_share: userShare,
     falling: (p.change_7d ?? 0) <= -15,
   };
 }
 
 /**
- * The verdict. FARM is a payback claim, not a sign claim: the expected net must clear the dollar
- * bar and $1.50 per active hour, 12-month odds must clear 25%, and the hold must pay back inside
- * six months (every hold here is 45-90 days, so the net is already a six-month figure). The bar
- * starts at $20 and is raised until FARM is a minority verdict worth acting on; the bar used is
- * printed in the evidence.
+ * The verdict as a wage claim: FARM pays at least the adopted wage bar per active hour
+ * after gas and T-bill carry, with 12-month propensity at least 25% and payback inside the
+ * hold (every hold here is 45-90 days, so the net is already a six-month figure). Two bars
+ * are trialled ($25/h and $85/h); the scarcity-making one ships and both counts print.
  */
-function verdictFor(e: FarmEconomics, p12: number, netBar: number): string {
+function verdictFor(e: FarmEconomics, p12: number, wageBar: number): string {
   if (e.falling && e.net > 0) return 'WAIT';
-  if (e.net >= netBar && e.per_hour >= 1.5 && p12 >= 0.25 && e.hold_days <= 180) return 'FARM';
+  if (e.net > 0 && e.per_hour >= wageBar && p12 >= 0.25 && e.hold_days <= 180) return 'FARM';
   if (e.net > 0) return 'MARGINAL';
   return e.falling ? 'WAIT' : 'SKIP';
 }
@@ -1524,25 +2011,55 @@ function actionLabelFor(verdict: string, net: number): string {
   return net > 0 ? 'Explore' : 'Deprioritize';
 }
 
-function farmPlan(p: SnapshotProtocol, e: FarmEconomics, verdict: string): FarmPlan {
+/**
+ * The numeric path from a non-FARM row to the wage bar. For a MARGINAL row (net > 0) the
+ * wage gap is priced three ways: dollars per hour short of the bar, the expected-airdrop
+ * uplift that would clear it at the same hours (required net = bar x hours, so required
+ * expected = bar x hours + costs), and the active-hours cut that would clear it at the
+ * same net. Blockers name every FARM condition the row currently fails, so a wage fix is
+ * never mistaken for a full pass when the propensity gate or the falling-TVL rule binds.
+ */
+function farmGap(e: FarmEconomics, p12: number, wageBar: number): {
+  wage_gap_per_hour: number | null; reward_uplift_pct: number | null;
+  hours_cut_pct: number | null; blockers: string[];
+} {
+  const blockers: string[] = [];
+  if (e.falling) blockers.push('TVL fell at least 15% in 7 days (WAIT rule)');
+  if (e.net <= 0) blockers.push('expected airdrop does not cover gas plus carry');
+  else if (e.per_hour < wageBar) blockers.push(`net wage $${e.per_hour.toFixed(2)}/h under the $${wageBar}/h bar`);
+  if (p12 < 0.25) blockers.push(`propensity ${(p12 * 100).toFixed(1)}% under the 25% risk gate`);
+  if (e.hold_days > 180) blockers.push(`hold ${e.hold_days}d over the 180d limit`);
+  if (e.net <= 0) return { wage_gap_per_hour: null, reward_uplift_pct: null, hours_cut_pct: null, blockers };
+  const requiredExpected = wageBar * e.active_hours + e.costs;
+  return {
+    wage_gap_per_hour: r2(Math.max(0, wageBar - e.per_hour)),
+    reward_uplift_pct: e.expected > 0 ? r2(Math.max(0, (requiredExpected / e.expected - 1) * 100)) : null,
+    hours_cut_pct: r2(Math.max(0, (1 - (e.net / wageBar) / e.active_hours) * 100)),
+    blockers,
+  };
+}
+
+function farmPlan(p: SnapshotProtocol, e: FarmEconomics, verdict: string, wageBar: number, p12: number): FarmPlan {
   const chain = p.chains.length > 0 ? p.chains[0]! : 'Ethereum';
   const gas = gasFor(chain);
   const capital = e.capital;
   const hold = e.hold_days;
-  const hurdle = capital * HURDLE * (hold / 365);
+  const carry = e.carry;
   const steps: FarmStep[] = [
     { text: `Open a fresh wallet for ${p.name} only, fund it on ${chain}, and keep the seed phrase offline. One clean wallet keeps this farm's history readable.`, cost: `${money(gas)} of gas to fund`, time: '5 minutes' },
     { text: actionFor(p, capital, chain), cost: `$${capital} of capital and about ${money(2 * gas)} of gas`, time: '15 minutes to set up' },
     { text: `Make one qualifying action a week for 8 weeks on ${p.name}: a deposit, a borrow, a swap or a vote. Steady weekly activity reads better than one large day.`, cost: `about ${money(8 * gas)} of gas in total`, time: '10 minutes a week' },
-    { text: `Hold the position for ${hold} days. The window follows the launch odds: likelier launches get a shorter qualifying window, longer shots a longer one.`, cost: `$${capital} stays locked, about ${money(hurdle)} at a 12% crypto-native hurdle`, time: `${hold} days` },
+    { text: `Hold the position for ${hold} days. The window follows the launch odds: likelier launches get a shorter qualifying window, longer shots a longer one.`, cost: `$${capital} stays locked, about ${money(carry)} of T-bill carry at 5%/yr`, time: `${hold} days` },
     { text: `Add a second, different action on ${p.name}: vote in governance, borrow a small amount, or open a second pool. Two kinds of activity survive snapshot rules better than one.`, cost: `about ${money(gas)} of gas`, time: '10 minutes' },
     { text: `Check the position weekly. Exit early if ${p.name}'s 7-day TVL change falls to -25% or worse, or if its launch odds drop by half: a shrinking protocol rarely rewards late farmers.`, cost: 'nothing but the check', time: '5 minutes a week' },
     { text: `When ${p.name} announces a token or points claim, claim only from the link its own site or official account publishes. Never pay a fee to claim.`, cost: `about ${money(gas)} of gas, and never a claim fee`, time: '10 minutes' },
     { text: `Log the wallet, dates, capital and every transaction, then unwind the position once the claim window closes. The log makes the next farm repeatable.`, cost: `about ${money(gas)} of gas to unwind`, time: '10 minutes' },
   ];
   return {
-    steps, capital, gas_total: r2(e.gas_total), expected: r2(e.expected), costs: r2(e.costs),
+    steps, capital, gas_total: r2(e.gas_total), carry: r2(e.carry), active_hours: r2(e.active_hours),
+    expected: r2(e.expected), costs: r2(e.costs),
     net: r2(e.net), per_hour: r2(e.per_hour), hold_days: hold, user_share: e.user_share, verdict,
+    ...farmGap(e, p12, wageBar),
   };
 }
 
@@ -1599,13 +2116,176 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
   const peerOnlyBest = peerOnlyEvals.slice().sort((a, b) => a.wf_miss - b.wf_miss)[0]!;
   const blendBest = peerBlends.slice().sort((a, b) => a.wf_miss - b.wf_miss || a.cv_miss - b.cv_miss)[0]!;
   const peerShipped = blendBest.wf_miss < smearingChosen.wf_miss - 1e-12;
-  const vm: ValueModel = { fit, peer: peerShipped ? { h: blendBest.h, k: blendBest.k, peers } : null };
 
-  // held-out evidence for the shipped value model (curve + scale + blend as shipped)
-  const cv = { miss: peerShipped ? blendBest.cv_miss : smearingChosen.cv_miss, baselineMiss: valueChosen.cv_baseline };
+  // ledger-7 value trials under the pre-registered gate (WF <= x2.032 and CV <= x3.949,
+  // the ledger-6 shipped misses). Sequence: peer-distance contrasts, then a low-n_eff
+  // fallback whose threshold is picked by pre-2024 inner validation, then P80 cap variants.
+  // A step adopts only when its configuration clears the gate without giving back
+  // walk-forward ground; every trial prints either way.
+  const valueGatePass = (e: ShippedValueEval): boolean => e.wf_miss <= VALUE_GATE.wf + 1e-12 && e.cv_miss <= VALUE_GATE.cv + 1e-12;
+  let peerCfg: PeerCfg | null = peerShipped
+    ? { h: blendBest.h, k: blendBest.k, dist: SHIPPED_DIST, fallbackTau: null }
+    : null;
+  let valueEval = evalShippedValue(peers, valueOpts, peerCfg, 'none', 20261211);
+  const distanceTrials: DistanceTrialScore[] = [];
+  if (peerCfg !== null) {
+    const dists: { id: string; label: string; dist: PeerDist }[] = [
+      { id: 'shipped', label: '|ΔlogTVL| + category + 0.5·chain (ledger-6)', dist: SHIPPED_DIST },
+      { id: 'tvl-only', label: '|ΔlogTVL| only', dist: { a: 1, b: 0, c: 0 } },
+      { id: 'no-chain', label: '|ΔlogTVL| + category', dist: { a: 1, b: 1, c: 0 } },
+      { id: 'cat-heavy', label: '|ΔlogTVL| + 2·category + 0.5·chain', dist: { a: 1, b: 2, c: 0.5 } },
+      { id: 'chain-heavy', label: '|ΔlogTVL| + category + chain', dist: { a: 1, b: 1, c: 1 } },
+    ];
+    const distEvals = dists.map((d) => ({
+      ...d,
+      ev: d.id === 'shipped' ? valueEval : evalShippedValue(peers, valueOpts, { ...peerCfg!, dist: d.dist }, 'none', 20261211),
+    }));
+    const distPassing = distEvals.filter((d) => valueGatePass(d.ev)).sort((a, b) => a.ev.wf_miss - b.ev.wf_miss || a.ev.cv_miss - b.ev.cv_miss);
+    const distBest = distPassing[0];
+    if (distBest !== undefined && distBest.id !== 'shipped' && distBest.ev.wf_miss < valueEval.wf_miss - 1e-12) {
+      peerCfg = { ...peerCfg, dist: distBest.dist };
+      valueEval = distBest.ev;
+    }
+    for (const d of distEvals) {
+      distanceTrials.push({
+        id: d.id, label: d.label, wf_miss: r3(d.ev.wf_miss), cv_miss: r3(d.ev.cv_miss),
+        kept: peerCfg.dist === d.dist,
+      });
+    }
+  }
+
+  // peer ablation on the walk-forward test peers: curve vs blend miss by n_eff band.
+  const wfTrainPeers = peers.filter((q) => q.p.listed_at !== null && q.p.listed_at < WF_SPLIT);
+  const wfTestPeers = peers.filter((q) => q.p.listed_at !== null && q.p.listed_at >= WF_SPLIT);
+  const wfFit = fitValue(wfTrainPeers, valueOpts);
+  const nEffBands: { group: string; lo: number; hi: number }[] = [
+    { group: 'n_eff < 2', lo: 0, hi: 2 },
+    { group: 'n_eff 2-5', lo: 2, hi: 5 },
+    { group: 'n_eff 5-10', lo: 5, hi: 10 },
+    { group: 'n_eff >= 10', lo: 10, hi: Infinity },
+  ];
+  const ablationRows = wfTestPeers.map((q) => {
+    const curveErr = q.y - predictLogScaled(wfFit, q.p.tvl_usd, q.cat);
+    if (peerCfg === null) return { nEff: 0, curveErr, blendErr: curveErr };
+    const pp = peerPredictLog(wfTrainPeers, q.p.tvl_usd, q.cat, q.p.chains, peerCfg.h, peerCfg.dist);
+    const alpha = pp.nEff / (pp.nEff + peerCfg.k);
+    const blendErr = q.y - (alpha * pp.logValue + (1 - alpha) * predictLogScaled(wfFit, q.p.tvl_usd, q.cat));
+    return { nEff: pp.nEff, curveErr, blendErr };
+  });
+  const peerAblation: PeerAblationGroup[] = nEffBands.map((band) => {
+    const rows = ablationRows.filter((r) => r.nEff >= band.lo && r.nEff < band.hi);
+    return {
+      group: band.group, n: rows.length,
+      curve_miss: rows.length > 0 ? r3(blindMiss(rows.map((r) => r.curveErr))) : 0,
+      blend_miss: rows.length > 0 ? r3(blindMiss(rows.map((r) => r.blendErr))) : 0,
+    };
+  });
+
+  // Same-sample recheck of the blend (review fix): the n_eff subgroup medians above can
+  // all move against the blend while the pooled median improves — medians do not
+  // aggregate across subgroups, and bands of n=3..19 have medians set by single rows.
+  // The decision therefore reads the pooled statistics on the identical walk-forward
+  // rows: pooled median miss (the pre-registered headline metric), pooled mean |log10
+  // error|, and the share of rows the blend improves, with pooled CV beside them. The
+  // blend ships only if the pooled walk-forward median improves on the same rows; the
+  // subgroup table and the CV cost print either way.
+  const meanAbs = (errs: number[]): number => errs.reduce((s, e) => s + Math.abs(e), 0) / Math.max(errs.length, 1);
+  const curveOnlyEval = evalShippedValue(peers, valueOpts, null, 'none', 20261211);
+  const pooledCurveMiss = blindMiss(ablationRows.map((r) => r.curveErr));
+  const pooledBlendMiss = blindMiss(ablationRows.map((r) => r.blendErr));
+  const blendKept = peerCfg !== null && pooledBlendMiss < pooledCurveMiss - 1e-12;
+  const peerSameSample: PeerSameSample = {
+    n: ablationRows.length,
+    curve_miss: r3(pooledCurveMiss), blend_miss: r3(pooledBlendMiss),
+    curve_mean_abs_log: r3(meanAbs(ablationRows.map((r) => r.curveErr))),
+    blend_mean_abs_log: r3(meanAbs(ablationRows.map((r) => r.blendErr))),
+    blend_improved_share: r3(ablationRows.filter((r) => Math.abs(r.blendErr) < Math.abs(r.curveErr)).length / Math.max(ablationRows.length, 1)),
+    cv_curve_miss: r3(curveOnlyEval.cv_miss), cv_blend_miss: r3(valueEval.cv_miss),
+    blend_kept: blendKept,
+    note: blendKept
+      ? 'pooled walk-forward median improves on identical rows; subgroup medians (n=3-19) move the other way because medians do not aggregate — pooled mean and improved share print beside them; CV cost stays inside the gate'
+      : 'pooled walk-forward median does not improve on identical rows; blend removed, shipped value is the pure curve',
+  };
+  if (peerCfg !== null && !blendKept) {
+    peerCfg = null;
+    valueEval = curveOnlyEval;
+    for (const d of distanceTrials) d.kept = false;
+  }
+
+  // fallback threshold from pre-2024 inner validation only: 5-fold CV inside the pre-2024
+  // peers, grouped by n_eff; the fallback engages below the highest band edge that forms a
+  // harmed prefix (blend worse than curve) starting from the lowest band.
+  let fallbackTau: number | null = null;
+  let fallbackNote = 'inner validation found no low-n_eff harm; no fallback';
+  if (peerCfg !== null) {
+    const innerRand = rng(20261211);
+    const innerOrder = shuffled(wfTrainPeers.map((_, i) => i), innerRand);
+    const innerRows: { nEff: number; curveErr: number; blendErr: number }[] = [];
+    for (let f = 0; f < 5; f++) {
+      const testIdx = new Set(innerOrder.filter((_, i) => i % 5 === f));
+      const train = wfTrainPeers.filter((_, i) => !testIdx.has(i));
+      const test = wfTrainPeers.filter((_, i) => testIdx.has(i));
+      const fFit = fitValue(train, valueOpts);
+      for (const q of test) {
+        const curveErr = q.y - predictLogScaled(fFit, q.p.tvl_usd, q.cat);
+        const pp = peerPredictLog(train, q.p.tvl_usd, q.cat, q.p.chains, peerCfg.h, peerCfg.dist);
+        const alpha = pp.nEff / (pp.nEff + peerCfg.k);
+        const blendErr = q.y - (alpha * pp.logValue + (1 - alpha) * predictLogScaled(fFit, q.p.tvl_usd, q.cat));
+        innerRows.push({ nEff: pp.nEff, curveErr, blendErr });
+      }
+    }
+    let tau: number | null = null;
+    for (const band of nEffBands.slice(0, 3)) {
+      const rows = innerRows.filter((r) => r.nEff >= band.lo && r.nEff < band.hi);
+      const harmed = rows.length >= 5 && blindMiss(rows.map((r) => r.blendErr)) > blindMiss(rows.map((r) => r.curveErr));
+      if (harmed) tau = band.hi;
+      else break;
+    }
+    if (tau !== null) {
+      const fbEval = evalShippedValue(peers, valueOpts, { ...peerCfg, fallbackTau: tau }, 'none', 20261211);
+      if (valueGatePass(fbEval) && fbEval.wf_miss <= valueEval.wf_miss + 1e-12) {
+        peerCfg = { ...peerCfg, fallbackTau: tau };
+        valueEval = fbEval;
+        fallbackTau = tau;
+        fallbackNote = `pre-2024 inner validation: blend harms below n_eff ${tau}; rows under the threshold stay on the curve`;
+      } else {
+        fallbackNote = `inner validation suggested n_eff ${tau}, but the fallback configuration failed the gate (WF x${fbEval.wf_miss.toFixed(3)}, CV x${fbEval.cv_miss.toFixed(3)}); not shipped`;
+      }
+    }
+  }
+
+  // P80 cap trials on the surviving peer configuration. Review-fix decision: the cap is
+  // NOT shipped. It leaves the walk-forward median unchanged but worsens the high-mcap
+  // walk-forward error (x7.966 -> x9.375) and CV (x3.793 -> x3.845) — a guardrail bought
+  // with held-out accuracy on exactly the tail rows it claims to protect. The trials
+  // still print, and the global clean-comps P80 survives as a reference line: rows whose
+  // launch value exceeds it carry a tail-risk flag instead of a silent clip.
+  const capModes: { mode: CapMode; id: string; label: string }[] = [
+    { mode: 'none', id: 'none', label: 'no cap (shipped)' },
+    { mode: 'global', id: 'global-p80', label: 'global clean-comps P80 cap' },
+    { mode: 'cat', id: 'cat-p80', label: 'category P80 cap, shrunk n/(n+8)' },
+  ];
+  const capEvals = capModes.map((c) => ({
+    ...c,
+    ev: c.mode === 'none' ? valueEval : evalShippedValue(peers, valueOpts, peerCfg, c.mode, 20261211),
+    capUsd: computeCap(peers, c.mode)?.global ?? 0,
+  }));
+  const capBaseline = capEvals[0]!;
+  const capGuardFloor = Math.min(-0.35, capBaseline.ev.wf_high_tvl_bias - 0.1);
+  const capMode: CapMode = 'none';
+  const p80RefUsd = computeCap(peers, 'global')!.global;
+  const p80CleanN = cleanPeersOf(peers).length;
+  const vm: ValueModel = {
+    fit,
+    peer: peerCfg === null ? null : { ...peerCfg, peers },
+    cap: computeCap(peers, capMode),
+  };
+
+  // held-out evidence for the shipped value model (curve + scale + blend + cap as shipped)
+  const cv = { miss: valueEval.cv_miss, baselineMiss: valueChosen.cv_baseline };
   const cvNoOffset = cvValue(peers, { ...valueOpts, useOffsets: false }, 20261211);
   const cvB1 = cvValue(peers, { useOffsets: true, fixB: 1, shape: 'linear', huberK: valueOpts.huberK, offsetDenom: valueOpts.offsetDenom, smearingMode: valueOpts.smearingMode, smearingFixed: valueOpts.smearingFixed }, 20261211);
-  const wfMiss = peerShipped ? blendBest.wf_miss : smearingChosen.wf_miss;
+  const wfMiss = valueEval.wf_miss;
   const wfBaseMiss = valueChosen.wf_baseline;
   const wfTrainN = valueChosen.wf_train_n;
   const wfTestN = valueChosen.wf_test_n;
@@ -1632,11 +2312,20 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
     id: string; version: OddsVersion; halfLife: number | null;
     cv_auc: number; cv_brier: number; wf_auc: number; wf_brier_raw: number; wf_brier: number;
     platt: { a: number; b: number }; platt_kept: boolean; platt_n: number;
-    wfScores: number[]; wfTest: number[]; oofScores: Map<number, number>;
+    wfScores: number[]; wfTest: number[]; oofScores: Map<number, number>; cvScores: number[];
   }
+  const hazardByHalfLife = new Map<string, HazardEval>();
+  const hazardFor = (halfLife: number | null): HazardEval => {
+    const key = halfLife === null ? 'inf' : String(halfLife);
+    const hit = hazardByHalfLife.get(key);
+    if (hit !== undefined) return hit;
+    const haz = evalHazard(protocols, snapshot.as_of, y, 1, halfLife);
+    hazardByHalfLife.set(key, haz);
+    return haz;
+  };
   const evalEnsembleTrial = (version: OddsVersion, halfLife: number | null): EnsembleTrial => {
     const log = evalLogistic(protocols, snapshot.as_of, y, version, 1, halfLife);
-    const haz = evalHazard(protocols, snapshot.as_of, y, 1, halfLife);
+    const haz = hazardFor(halfLife);
     const cvScores = log.cvScores.map((p, i) => 0.5 * p + 0.5 * haz.cvScores[i]!);
     const wfScoresRaw = log.wfScores.map((p, i) => 0.5 * p + 0.5 * haz.wfScores[i]!);
     const oofIdx = [...log.oof.keys()].filter((i) => haz.oof.has(i)).sort((a, b) => a - b);
@@ -1659,6 +2348,7 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
       platt, platt_kept: plattKept, platt_n: oofIdx.length,
       wfScores: wfScoresRaw.map(applyCal), wfTest: log.wfTest,
       oofScores: new Map([...oofRaw.entries()].map(([i, p]) => [i, applyCal(p)])),
+      cvScores,
     };
   };
   const halfLives: (number | null)[] = [null, 12, 18, 24, 36, 48];
@@ -1671,7 +2361,29 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
     t.wf_auc > gateTrial.wf_auc + 1e-12 && t.wf_brier < gateTrial.wf_brier - 1e-12;
   const passing6 = trials6.filter(beatsGate)
     .sort((a, b) => b.wf_auc - a.wf_auc || a.wf_brier - b.wf_brier || a.cv_brier - b.cv_brier);
-  const shippedTrial: EnsembleTrial = passing6.length > 0 ? passing6[0]! : gateTrial;
+  const ledger6Trial: EnsembleTrial = passing6.length > 0 ? passing6[0]! : gateTrial;
+
+  // ledger-7 odds trials: incremental feature groups on the shipped 18-month-decay
+  // ensemble, each judged by the pre-registered gate (WF AUC >= 0.647, WF Brier <= 0.226,
+  // CV AUC >= 0.714, CV Brier <= 0.220). The slug-length placebo (v14) is scored and
+  // printed but can never ship: a placebo that "helps" would indict the pipeline, not
+  // earn a term.
+  const trials7Defs: { version: OddsVersion; label: string; note: string }[] = [
+    { version: 8, label: 'v2 + age 5 buckets', note: 'four age-band dummies replace the smooth age read' },
+    { version: 9, label: 'v2 + age spline hinges (90/180/365/730d)', note: 'hinges bend log-age at four knots' },
+    { version: 10, label: 'v9 + spline x category rate', note: 'age maturation interacted with the category launch climate' },
+    { version: 11, label: 'v2 + 7d growth positive', note: 'one term for the growth sign discontinuity' },
+    { version: 12, label: 'v2 + 7d change percentile in category', note: 'momentum ranked inside its own category, train-only' },
+    { version: 13, label: 'v9 + 7d change percentile in category', note: 'spline and growth percentile together' },
+    { version: 14, label: 'v2 + slug length (placebo)', note: 'placebo: must not help; scored and printed, never shipped' },
+  ];
+  const trials7 = trials7Defs.map((d) => ({ ...d, trial: evalEnsembleTrial(d.version, 18) }));
+  const gate7Pass = (t: EnsembleTrial): boolean =>
+    t.wf_auc >= ODDS_GATE7.wf_auc - 1e-12 && t.wf_brier <= ODDS_GATE7.wf_brier + 1e-12
+    && t.cv_auc >= ODDS_GATE7.cv_auc - 1e-12 && t.cv_brier <= ODDS_GATE7.cv_brier + 1e-12;
+  const passing7 = trials7.filter((d) => d.version !== 14 && gate7Pass(d.trial))
+    .sort((a, b) => b.trial.wf_auc - a.trial.wf_auc || a.trial.wf_brier - b.trial.wf_brier || a.trial.cv_brier - b.trial.cv_brier);
+  const shippedTrial: EnsembleTrial = passing7.length > 0 ? passing7[0]!.trial : ledger6Trial;
   const chosenVersion = shippedTrial.version;
   const chosenLambda = 1;
   const ODDS_LABELS = ODDS_LABELS_BY_VERSION[chosenVersion]!;
@@ -1729,26 +2441,55 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
     const scoreOf = new Map<number, { score: number; source: string }>();
     for (const [i, s] of shippedTrial.oofScores) scoreOf.set(i, { score: s, source: 'pre-2024 OOF' });
     shippedTrial.wfTest.forEach((idx, k) => scoreOf.set(idx, { score: shippedTrial.wfScores[k]!, source: 'walk-forward test' }));
-    const groups = new Map<string, { scores: number[]; labels: number[]; source: string }>();
+    const groups = new Map<string, { rows: number[]; scores: number[]; labels: number[]; source: string }>();
     for (const [i, v] of scoreOf) {
       const listed = protocols[i]!.listed_at;
       if (listed === null) continue;
       const c = cohortOf(listed);
-      const g = groups.get(c) ?? { scores: [], labels: [], source: v.source };
-      g.scores.push(v.score); g.labels.push(y[i]!);
+      const g = groups.get(c) ?? { rows: [], scores: [], labels: [], source: v.source };
+      g.rows.push(i); g.scores.push(v.score); g.labels.push(y[i]!);
       groups.set(c, g);
     }
+    const globalScores = protocols.map((_, i) => scoreOf.get(i)?.score ?? 0);
     return ['pre-2022', '2022', '2023', '2024', '2025', '2026']
       .filter((c) => groups.has(c))
-      .map((c) => {
+      .map((c, ci) => {
         const g = groups.get(c)!;
         const pos = g.labels.filter((v) => v === 1).length;
+        const twoClass = pos > 0 && pos < g.labels.length;
+        const ci95 = twoClass ? cohortAucCi(globalScores, y, g.rows, 1357 + ci * 131) : { lo: null, hi: null };
         return {
           cohort: c, n: g.labels.length, pos,
-          auc: pos > 0 && pos < g.labels.length ? r3(auc(g.scores, g.labels)) : null,
+          auc: twoClass ? r3(auc(g.scores, g.labels)) : null,
           brier: r3(brier(g.scores, g.labels)), source: g.source,
+          auc_lo: ci95.lo, auc_hi: ci95.hi,
+          pred_mean: r3(g.scores.reduce((s, v) => s + v, 0) / Math.max(g.scores.length, 1)),
+          pred_median: r3(median(g.scores)),
+          incomplete: c === '2026',
         };
       });
+  })();
+
+  // paired delta against the ledger-6 shipped ensemble: cohort-stratified resampling of
+  // the walk-forward test rows (2000 replicates), joint cohort x label strata for CV.
+  const deltaAuc = (() => {
+    const wfRows = shippedTrial.wfTest;
+    const yWf = wfRows.map((i) => y[i]!);
+    const aWf = wfRows.map((i) => ledger6Trial.wfScores[ledger6Trial.wfTest.indexOf(i)]!);
+    const bWf = shippedTrial.wfScores;
+    const cohortWf = (k: number): string => cohortOf(protocols[wfRows[k]!]!.listed_at!);
+    const wf = pairedDelta(aWf, bWf, yWf, cohortWf, cohortWf, 97531, 2000);
+    const cohortCv = (i: number): string => {
+      const listed = protocols[i]!.listed_at;
+      return listed === null ? 'undated' : cohortOf(listed);
+    };
+    const cv = pairedDelta(ledger6Trial.cvScores, shippedTrial.cvScores, y,
+      (i) => `${cohortCv(i)}|${y[i]!}`, cohortCv, 97532, 2000);
+    return {
+      wf: { d_auc: wf.d_auc, lo: wf.lo, hi: wf.hi, d_brier: wf.d_brier, b_lo: wf.b_lo, b_hi: wf.b_hi },
+      cv: { d_auc: cv.d_auc, lo: cv.lo, hi: cv.hi, d_brier: cv.d_brier, b_lo: cv.b_lo, b_hi: cv.b_hi },
+      cohorts: wf.cohorts,
+    };
   })();
 
   const chainPeers = chainPeerRates(protocols);
@@ -1799,34 +2540,103 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
     return [...keep, ...rest].sort((a, b) => b.ev - a.ev || (a.p.slug < b.p.slug ? -1 : 1));
   })();
 
-  // farm verdict bar: the smallest bar from $20 up that keeps FARM a minority worth acting on
-  // (target roughly 25-45 rows); the bar used is printed in the evidence
+  // farm wage bar: two bars trialled ($25/h and $85/h net after carry); the one whose FARM
+  // count lands closest to 13 (the scarce band top entries run, 11-15) ships, ties to $25/h.
   const economics = finalScored.map((s) => farmEconomics(s.p, s.ev, s.p12));
-  const farmNetBar = (() => {
-    let best = 400;
-    let bestDist = Infinity;
-    for (const bar of [20, 35, 50, 75, 100, 150, 200, 300, 400, 600, 800, 1200, 1600, 2400, 3200, 4800]) {
-      const n = economics.filter((e, i) => verdictFor(e, finalScored[i]!.p12, bar) === 'FARM').length;
-      if (n <= 60 && Math.abs(n - 35) < bestDist) { best = bar; bestDist = Math.abs(n - 35); }
-    }
-    return best;
-  })();
-  const plans = finalScored.map((s, i) => farmPlan(s.p, economics[i]!, verdictFor(economics[i]!, s.p12, farmNetBar)));
+  const farmBarTrials = [25, 85].map((bar) => ({
+    bar,
+    farm_n: economics.filter((e, i) => verdictFor(e, finalScored[i]!.p12, bar) === 'FARM').length,
+  }));
+  const farmWageBar = farmBarTrials.slice()
+    .sort((a, b) => Math.abs(a.farm_n - 13) - Math.abs(b.farm_n - 13) || a.bar - b.bar)[0]!.bar;
+  const plans = finalScored.map((s, i) => farmPlan(s.p, economics[i]!, verdictFor(economics[i]!, s.p12, farmWageBar), farmWageBar, s.p12));
+  const neverFarm = finalScored.map((s, i) => ({ s, plan: plans[i]! }))
+    .sort((a, b) => a.plan.per_hour - b.plan.per_hour || a.plan.net - b.plan.net)
+    .slice(0, 5)
+    .map(({ s, plan }) => ({
+      slug: s.p.slug, name: s.p.name, per_hour: plan.per_hour, net: plan.net,
+      capital: plan.capital, gas_total: plan.gas_total, carry: plan.carry,
+      active_hours: plan.active_hours, expected: plan.expected, costs: plan.costs,
+      hold_days: plan.hold_days,
+      reason: (s.p.change_7d ?? 0) <= -15
+        ? 'TVL falling at least 15% in 7 days and the wage does not cover carry'
+        : plan.net <= 0
+          ? 'expected airdrop does not cover gas plus T-bill carry'
+          : 'positive net, but the wage sits far under the bar',
+    }));
+  // propensity sensitivity: the propensity is a planning score, so verdict counts are
+  // re-priced with every row's propensity scaled 0.5x / 1x / 1.5x (score, hold window and
+  // risk gate all move through the same farmEconomics path; capital tiers follow the
+  // scaled score). This is the disclosed probability-uncertainty check on the FARM count.
+  const farmSensitivity: FarmSensitivityRow[] = [0.5, 1, 1.5].map((factor) => {
+    const counts = { farm_n: 0, marginal_n: 0, wait_n: 0, skip_n: 0 };
+    finalScored.forEach((s) => {
+      const p12s = Math.min(s.p12 * factor, 0.95);
+      const v = verdictFor(farmEconomics(s.p, Math.max(1, Math.round(s.launch * p12s)), p12s), p12s, farmWageBar);
+      if (v === 'FARM') counts.farm_n++;
+      else if (v === 'MARGINAL') counts.marginal_n++;
+      else if (v === 'WAIT') counts.wait_n++;
+      else counts.skip_n++;
+    });
+    return { propensity_factor: factor, ...counts };
+  });
 
-  // bootstrap uncertainty on the value model
+  // cap Top-10 stability: board Top-10 under each cap variant (full-fit launches x shipped
+  // propensity) against the no-cap Top-10
+  const capTop10 = (() => {
+    const top10Of = (mode: CapMode): Set<string> => {
+      const vmMode: ValueModel = { fit, peer: vm.peer, cap: computeCap(peers, mode) };
+      return new Set(finalScored
+        .map((s) => ({ slug: s.p.slug, ev: modelLaunchValue(vmMode, s.p.tvl_usd, s.p.category, s.p.chains) * s.p12 }))
+        .sort((a, b) => b.ev - a.ev || (a.slug < b.slug ? -1 : 1))
+        .slice(0, 10).map((r) => r.slug));
+    };
+    const base = top10Of('none');
+    const overlap = (mode: CapMode): number => [...top10Of(mode)].filter((s) => base.has(s)).length;
+    return { none: 10, global: overlap('global'), cat: overlap('cat') } as Record<CapMode, number>;
+  })();
+
+  // bootstrap uncertainty on the value model: category-stratified resamples of the peers,
+  // full refit per replicate (curve, blend, cap recomputed from the resample), launch
+  // values computed once per row, ranks from scores with the shipped propensity held fixed
+  // (the bands are conditional on the odds model — disclosed wherever they print).
   const bootRand = rng(13579);
+  const noisePool = heldOutResiduals(peers, valueOpts, peerCfg, capMode, 86420);
   const bootLaunch: number[][] = finalScored.map(() => []);
   const bootRank: number[][] = finalScored.map(() => []);
+  const shippedTop25 = new Set(finalScored.slice(0, 25).map((s) => s.p.slug));
+  let top25OverlapSum = 0;
   for (let b = 0; b < BOOTSTRAPS; b++) {
-    const sample: Peer[] = [];
-    for (let i = 0; i < peers.length; i++) sample.push(peers[Math.floor(bootRand() * peers.length)]!);
-    const bf = fitValue(sample, valueOpts);
-    const bvm: ValueModel = { fit: bf, peer: peerShipped ? { h: blendBest.h, k: blendBest.k, peers: sample } : null };
-    const evs = finalScored.map((s) => modelLaunchValue(bvm, s.p.tvl_usd, s.p.category, s.p.chains) * s.p12);
-    const order = evs.map((v, i) => ({ v, i })).sort((a, c) => c.v - a.v);
+    const sample = resampleStratified(peers, bootRand);
+    const bvm: ValueModel = {
+      fit: fitValue(sample, valueOpts),
+      peer: peerCfg === null ? null : { ...peerCfg, peers: sample },
+      cap: computeCap(sample, capMode),
+    };
+    const launches = finalScored.map((s) => modelLaunchValue(bvm, s.p.tvl_usd, s.p.category, s.p.chains));
+    // value bands are prediction bands: refit uncertainty plus one held-out residual drawn
+    // from the shipped model's CV residual pool. Rank bands stay refit-only (they rank
+    // model scores, and outcome noise is not model disagreement); the range-honesty table
+    // measures the prediction bands on held-out peers.
+    launches.forEach((v, i) => {
+      const noise = noisePool[Math.floor(bootRand() * noisePool.length)]!;
+      bootLaunch[i]!.push(Math.pow(10, Math.log10(Math.max(v, 1)) + noise));
+    });
+    const order = launches.map((v, i) => ({ ev: v * finalScored[i]!.p12, i }))
+      .sort((a, c) => c.ev - a.ev || a.i - c.i);
     order.forEach((o, rank) => { bootRank[o.i]!.push(rank + 1); });
-    finalScored.forEach((s, i) => { bootLaunch[i]!.push(modelLaunchValue(bvm, s.p.tvl_usd, s.p.category, s.p.chains)); });
+    const bootTop25 = new Set(order.slice(0, 25).map((o) => finalScored[o.i]!.p.slug));
+    top25OverlapSum += [...bootTop25].filter((s) => shippedTop25.has(s)).length;
   }
+  const rankFreq = (i: number, k: number): number => r3(bootRank[i]!.filter((r) => r <= k).length / BOOTSTRAPS);
+  const rankStability = {
+    mean_overlap: r2(top25OverlapSum / BOOTSTRAPS),
+    core_n: finalScored.slice(0, 25).filter((_, i) => rankFreq(i, 25) >= 0.5).length,
+    core_share: 0,
+  };
+  rankStability.core_share = r3(rankStability.core_n / 25);
+
+  const rangeHon = rangeHonesty(peers, valueOpts, peerCfg, capMode);
 
   // honesty layers per row: chain peer evidence (thin chains widen every band
   // quantile x1.5 in log space), conservative EV from the p10 launch value, two overlap tiers
@@ -1882,6 +2692,10 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
         value_p90_usd: Math.round(band.p90),
         rank_p10: Math.round(quantile(bootRank[i]!, 0.1)),
         rank_p90: Math.round(quantile(bootRank[i]!, 0.9)),
+        rank_median: Math.round(median(bootRank[i]!)),
+        rank_top10_freq: rankFreq(i, 10),
+        rank_top25_freq: rankFreq(i, 25),
+        rank_top50_freq: rankFreq(i, 50),
         conservative_ev_usd: band.conservative,
         tier: tiers[i]!,
         chain_peer_rate: band.chain_rate,
@@ -1895,8 +2709,16 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
         farm_capital_usd: plan.capital,
         farm_expected_usd: plan.expected,
         farm_costs_usd: plan.costs,
+        farm_gas_usd: plan.gas_total,
+        farm_carry_usd: plan.carry,
+        farm_active_hours: plan.active_hours,
         farm_net_usd: plan.net,
         farm_net_usd_per_hour: plan.per_hour,
+        farm_wage_gap_per_hour: plan.wage_gap_per_hour,
+        farm_reward_uplift_pct: plan.reward_uplift_pct,
+        farm_hours_cut_pct: plan.hours_cut_pct,
+        p80_ref_usd: Math.round(p80RefUsd),
+        launch_vs_p80_ref: r3(s.launch / p80RefUsd),
         hold_days: plan.hold_days,
       },
       farm_steps: plan.steps.map(stepText),
@@ -1919,6 +2741,27 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
     set_aside: protocols.length - liveCount - board.length,
     aside_versioned: asideVersioned, aside_cex: asideCex, aside_structural: asideStructural, aside_below_floor: asideBelow,
   };
+
+  // ranked composition counted from the snapshot: the watchlist floor, off-list protocols
+  // at or above the snapshot's $50M floor, and early protocols between the $10M ranking
+  // floor and $50M. The three parts sum to the ranked lane by construction.
+  const composition = {
+    watchlist: board.filter((r) => watch.has(r.slug)).length,
+    off_list: board.filter((r) => !watch.has(r.slug) && r.tvl_usd >= snapshot.floor_usd).length,
+    early: board.filter((r) => !watch.has(r.slug) && r.tvl_usd < snapshot.floor_usd).length,
+    floor_usd: snapshot.floor_usd,
+  };
+  const neverRanked = protocols
+    .filter((p) => !rankedSlugs.has(p.slug) && !hasToken(p))
+    .sort((a, b) => b.tvl_usd - a.tvl_usd)
+    .slice(0, 8)
+    .map((p) => ({
+      name: p.name, tvl_usd: p.tvl_usd,
+      reason: p.category === 'CEX' ? 'centralised exchange product'
+        : VERSIONED.test(p.name) ? 'versioned duplicate pool'
+        : isStructural(p) ? 'structural: wrapped/bridged product of a traded token'
+        : 'below the $10M ranking floor',
+    }));
 
   const live: LiveRow[] = protocols
     .filter(hasToken)
@@ -1953,13 +2796,16 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
     return r3(arr.filter((v) => v <= p.tvl_usd).length / arr.length);
   };
 
+  const catPeerCounts = new Map<string, number>();
+  for (const q of peers) catPeerCounts.set(q.cat, (catPeerCounts.get(q.cat) ?? 0) + 1);
   const rows: RadarRow[] = finalScored.map((s, i) => {
     const plan = plans[i]!;
     const band = bands[i]!;
     const rowSmearing = smearingFor(fit, s.p.category);
     const sizeValue = Math.pow(10, predictLogCurve(fit, s.p.tvl_usd, s.p.category, false)) * rowSmearing;
     const curveLaunch = launchValue(fit, s.p.tvl_usd, s.p.category);
-    const peerPred = peerShipped ? peerPredictLog(peers, s.p.tvl_usd, s.p.category, s.p.chains, blendBest.h) : null;
+    const peerPred = peerCfg === null ? null : peerPredictLog(peers, s.p.tvl_usd, s.p.category, s.p.chains, peerCfg.h, peerCfg.dist);
+    const peerFallback = peerCfg !== null && peerCfg.fallbackTau !== null && peerPred !== null && peerPred.nEff < peerCfg.fallbackTau;
     return {
       rank: i + 1, slug: s.p.slug, name: s.p.name, category: s.p.category, chains: s.p.chains,
       tvl_usd: s.p.tvl_usd, change_7d: s.p.change_7d, listed_at: s.p.listed_at, age_days: s.age,
@@ -1971,6 +2817,11 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
       value_p10: Math.round(band.p10), value_p25: Math.round(band.p25),
       value_p75: Math.round(band.p75), value_p90: Math.round(band.p90),
       rank_p10: Math.round(quantile(bootRank[i]!, 0.1)), rank_p90: Math.round(quantile(bootRank[i]!, 0.9)),
+      rank_median: Math.round(median(bootRank[i]!)),
+      rank_top10_freq: rankFreq(i, 10), rank_top25_freq: rankFreq(i, 25), rank_top50_freq: rankFreq(i, 50),
+      peer_dist_min: peerPred === null ? null : r3(peerPred.minDist),
+      cat_peer_n: catPeerCounts.get(s.p.category ?? 'Uncategorized') ?? 0,
+      peer_fallback: peerFallback,
       conservative_ev_usd: band.conservative, tier: tiers[i]!,
       wait_months: r2(band.wait), discount_factor: r4(band.discount), discounted_ev_usd: band.discounted,
       verdict: plan.verdict, action: actionLabelFor(plan.verdict, plan.net), watchlist: watch.has(s.p.slug),
@@ -1978,18 +2829,79 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
       offset_mult: r3(curveLaunch / Math.max(sizeValue, 1)),
       smearing: r3(rowSmearing),
       peer_value_usd: peerPred === null ? null : Math.round(Math.pow(10, peerPred.logValue)),
-      peer_alpha: peerPred === null ? 0 : r3(peerPred.nEff / (peerPred.nEff + blendBest.k)),
+      peer_alpha: peerPred === null || peerFallback ? 0 : r3(peerPred.nEff / (peerPred.nEff + peerCfg!.k)),
       peer_n_eff: peerPred === null ? 0 : r2(peerPred.nEff),
+      p80_ref_usd: Math.round(p80RefUsd),
+      launch_vs_p80_ref: r3(s.launch / p80RefUsd),
+      above_p80_ref: s.launch > p80RefUsd,
       tvl_pct_category: tvlPctOf(s.p),
       drivers: s.drivers,
       peers: peerRefs(s),
       farm: {
-        capital: plan.capital, gas_total: plan.gas_total, expected: plan.expected, costs: plan.costs,
+        capital: plan.capital, gas_total: plan.gas_total, carry: plan.carry, active_hours: plan.active_hours,
+        expected: plan.expected, costs: plan.costs,
         net: plan.net, per_hour: plan.per_hour, hold_days: plan.hold_days, user_share: plan.user_share,
+        wage_gap_per_hour: plan.wage_gap_per_hour, reward_uplift_pct: plan.reward_uplift_pct,
+        hours_cut_pct: plan.hours_cut_pct, blockers: plan.blockers,
         steps: plan.steps.map(stepText),
       },
     };
   });
+
+  // terms-survived tables: every model term with its held-out deltas. Value terms read
+  // LOO-style 5-fold CV and walk-forward misses before/after the term; a term is dual-
+  // survived only when it lowers both. Odds terms read AUC before/after (Brier in notes).
+  const wfNoOffset = wfValue(peers, { ...valueOpts, useOffsets: false });
+  const wfB1 = wfValue(peers, { useOffsets: true, fixB: 1, shape: 'linear', huberK: valueOpts.huberK, offsetDenom: valueOpts.offsetDenom, smearingMode: valueOpts.smearingMode, smearingFixed: valueOpts.smearingFixed });
+  const curveEval = smearingEvals.find((s) => s.id === 'fixed-1')!;
+  const duanEval = smearingEvals.find((s) => s.id === 'duan')!;
+  const valueTerm = (term: string, looB: number, looA: number, wfB: number, wfA: number, kept: boolean, note: string): TermScore => ({
+    term, loo_before: r3(looB), loo_after: r3(looA), wf_before: r3(wfB), wf_after: r3(wfA),
+    kept, dual: kept && looA < looB - 1e-12 && wfA < wfB - 1e-12, note,
+  });
+  const fallbackBefore = peerCfg === null ? null : evalShippedValue(peers, valueOpts, { ...peerCfg, fallbackTau: null }, 'none', 20261211);
+  const valueTerms: TermScore[] = [
+    valueTerm('size-curve slope (vs slope forced to 1)', cvB1.miss, curveEval.cv_miss, wfB1.miss, curveEval.wf_miss, true, 'value grows with the square root of TVL, not in proportion'),
+    valueTerm('category offsets', cvNoOffset.miss, curveEval.cv_miss, wfNoOffset.miss, curveEval.wf_miss, true, 'shrunk category shifts on the size curve'),
+    valueTerm('offset shrinkage n/(n+32) (vs n/(n+8))', valueBase.cv_miss, valueChosen.cv_miss, valueBase.wf_miss, valueChosen.wf_miss, true, 'end of the shrinkage micro-grid'),
+    valueTerm('median-optimal scale x1.0 (vs fitted Duan)', duanEval.cv_miss, curveEval.cv_miss, duanEval.wf_miss, curveEval.wf_miss, smearingChosen.id === 'fixed-1', 'the scale shift belongs inside the median-miss metric'),
+    valueTerm('local peer blend', peerSameSample.cv_curve_miss, peerSameSample.cv_blend_miss, peerSameSample.curve_miss, peerSameSample.blend_miss, blendKept, blendKept ? 'kept on the pooled same-sample walk-forward median (the pre-registered headline metric); subgroup medians and the CV cost print beside it' : 'removed: pooled same-sample walk-forward median does not improve'),
+  ];
+  if (distanceTrials.length > 0 && blendKept) {
+    const shippedDist = distanceTrials.find((d) => d.id === 'shipped')!;
+    const keptDist = distanceTrials.find((d) => d.kept)!;
+    valueTerms.push(valueTerm(`peer distance (${keptDist.label})`, shippedDist.cv_miss, keptDist.cv_miss, shippedDist.wf_miss, keptDist.wf_miss, true,
+      keptDist.id === 'shipped' ? 'four distance contrasts scored; none beat the ledger-6 weights walk-forward' : 'adopted over the ledger-6 distance weights under the gate'));
+  }
+  if (peerCfg !== null && fallbackBefore !== null) {
+    valueTerms.push(valueTerm('low-n_eff curve fallback', fallbackBefore.cv_miss, capBaseline.ev.cv_miss, fallbackBefore.wf_miss, capBaseline.ev.wf_miss, fallbackTau !== null, fallbackNote));
+  }
+  {
+    const capGlobal = capEvals.find((c) => c.mode === 'global')!;
+    valueTerms.push(valueTerm('P80 value cap (clean comps)', capBaseline.ev.cv_miss, capGlobal.ev.cv_miss, capBaseline.ev.wf_miss, capGlobal.ev.wf_miss, false,
+      `tested, rejected: high-mcap WF x${capBaseline.ev.wf_high_mcap_err.toFixed(3)}->x${capGlobal.ev.wf_high_mcap_err.toFixed(3)} and CV x${capBaseline.ev.cv_miss.toFixed(3)}->x${capGlobal.ev.cv_miss.toFixed(3)}; P80 kept as a reference line with tail-risk flags`));
+  }
+  const oddsTerm = (term: string, cvB: number, cvA: number, wfB: number, wfA: number, kept: boolean, note: string): OddsTermScore => ({
+    term, cv_before: r3(cvB), cv_after: r3(cvA), wf_before: r3(wfB), wf_after: r3(wfA),
+    kept, dual: kept && wfA >= wfB - 1e-12 && cvA >= cvB - 0.01, note,
+  });
+  const v7InfTrial = trials6.find((t) => t.version === 7 && t.halfLife === null)!;
+  const oddsTerms: OddsTermScore[] = [
+    oddsTerm('age window + TVL velocity (v1 to v2)', scoresV1.cv_auc, scoresV2.cv_auc, scoresV1.wf_auc, scoresV2.wf_auc, true, 'logistic reference scores'),
+    oddsTerm('hazard ensemble (v2 logistic to ensemble)', oddsBase.cv_auc, gateTrial.cv_auc, oddsBase.wf_auc, gateTrial.wf_auc, true, 'ensemble trades CV for walk-forward; Brier 0.239 to 0.226'),
+    oddsTerm('Platt calibration (pre-2024 OOF)', gateTrial.cv_auc, gateTrial.cv_auc, gateTrial.wf_auc, gateTrial.wf_auc, gateTrial.platt_kept, `AUC unchanged by construction; WF Brier ${gateTrial.wf_brier_raw.toFixed(3)} to ${gateTrial.wf_brier.toFixed(3)}`),
+    oddsTerm('18-month time-decay weights', gateTrial.cv_auc, ledger6Trial.cv_auc, gateTrial.wf_auc, ledger6Trial.wf_auc, ledger6Trial.id !== gateTrial.id, 'non-inferior to the gate: dAUC +0.003, within noise'),
+    oddsTerm('chain-ecosystem launch rate (v7)', gateTrial.cv_auc, v7InfTrial.cv_auc, gateTrial.wf_auc, v7InfTrial.wf_auc, false, 'best CV on the page, no walk-forward gain; rejected'),
+    ...trials7.map((d) => oddsTerm(d.label, ledger6Trial.cv_auc, d.trial.cv_auc, ledger6Trial.wf_auc, d.trial.wf_auc,
+      shippedTrial.id === d.trial.id && d.version !== 14,
+      d.version === 14
+        ? `placebo scored WF AUC ${d.trial.wf_auc.toFixed(3)} vs shipped ${ledger6Trial.wf_auc.toFixed(3)}; ${gate7Pass(d.trial) ? 'it clears the numeric gate, which indicts the pipeline and is disclosed, not shipped' : 'it does not clear the gate, as a placebo must not'}`
+        : gate7Pass(d.trial) ? 'clears the ledger-7 gate' : 'fails the ledger-7 gate')),
+  ];
+  const termsSurvived = {
+    value: { survived: valueTerms.filter((t) => t.dual).length, total: valueTerms.length },
+    odds: { survived: oddsTerms.filter((t) => t.dual).length, total: oddsTerms.length },
+  };
 
   // runtime self-checks: the board refuses to ship unless every invariant holds; the count is
   // printed on the cover so a reader can see the checks ran, not just trust that they did
@@ -2011,15 +2923,32 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
       { label: 'rank bands sit inside the board', ok: board.every((r) => r.model.rank_p10 >= 1 && r.model.rank_p90 <= board.length && r.model.rank_p10 <= r.model.rank_p90) },
       { label: 'tier counts sum to the board', ok: tiers.filter((t) => t === 1).length + tiers.filter((t) => t === 2).length + tiers.filter((t) => t === 0).length === board.length },
       { label: 'thin-chain count matches the bands', ok: bands.filter((b) => b.thin).length === board.filter((r) => r.model.chain_thin).length },
-      { label: 'FARM verdicts clear every FARM bar', ok: plans.every((pl, i) => pl.verdict !== 'FARM' || (pl.net >= farmNetBar && pl.per_hour >= 1.5 && finalScored[i]!.p12 >= 0.25 && pl.hold_days <= 180)) },
+      { label: 'FARM verdicts clear the wage bar', ok: plans.every((pl, i) => pl.verdict !== 'FARM' || (pl.net > 0 && pl.per_hour >= farmWageBar - 1e-9 && finalScored[i]!.p12 >= 0.25 && pl.hold_days <= 180)) },
       { label: 'held-out evidence is finite', ok: [cv.miss, wfMiss, shippedTrial.cv_auc, shippedTrial.wf_auc, shippedTrial.wf_brier, censoring.cv_auc].every((v) => Number.isFinite(v)) },
       { label: 'odds trial scores are finite', ok: trials6.every((c) => [c.cv_auc, c.cv_brier, c.wf_auc, c.wf_brier].every((v) => Number.isFinite(v))) },
-      { label: 'shipped odds clears or matches the ledger-5 gate', ok: shippedTrial.id === gateTrial.id || beatsGate(shippedTrial) },
+      { label: 'shipped odds clears or matches the ledger-5 gate', ok: shippedTrial.id === ledger6Trial.id || gate7Pass(shippedTrial) },
+      { label: 'shipped value clears the ledger-7 gate', ok: valueGatePass(valueEval) },
+      { label: 'cap tested and rejected; shipped value uncapped', ok: capMode === 'none' && capEvals.every((c) => Number.isFinite(c.ev.wf_miss) && Number.isFinite(c.ev.cv_miss)) && board.every((r) => r.model.p80_ref_usd > 0) },
+      { label: 'P80 reference flags match launch values', ok: rows.every((r) => r.above_p80_ref === (r.launch_value_usd > r.p80_ref_usd)) && rows.every((r) => Math.abs(r.launch_vs_p80_ref - r.launch_value_usd / r.p80_ref_usd) < 0.01) },
+      { label: 'peer same-sample stats cover the walk-forward peers', ok: peerSameSample.n === wfTestPeers.length && [peerSameSample.curve_miss, peerSameSample.blend_miss, peerSameSample.curve_mean_abs_log, peerSameSample.blend_mean_abs_log].every((v) => Number.isFinite(v)) && peerSameSample.blend_kept === (peerCfg !== null) },
+      { label: 'MARGINAL rows carry a numeric wage-gap path', ok: plans.every((pl) => pl.verdict !== 'MARGINAL' || (pl.wage_gap_per_hour !== null && pl.reward_uplift_pct !== null && pl.hours_cut_pct !== null && pl.blockers.length > 0)) },
+      { label: 'farm sensitivity counts sum to the board', ok: farmSensitivity.every((s) => s.farm_n + s.marginal_n + s.wait_n + s.skip_n === board.length) },
+      { label: 'NEVER FARM economics are traceable', ok: neverFarm.every((nf) => [nf.capital, nf.gas_total, nf.carry, nf.active_hours, nf.expected, nf.costs].every((v) => Number.isFinite(v)) && Math.abs(nf.expected - nf.costs - nf.net) < 0.05) },
+      { label: 'placebo term never ships', ok: shippedTrial.version !== 14 && oddsTerms.every((t) => !t.term.includes('placebo') || !t.kept) },
+      { label: 'range coverage sits in [0, 1]', ok: [rangeHon.cv.p25_p75, rangeHon.cv.p10_p90, rangeHon.wf.p25_p75, rangeHon.wf.p10_p90].every((v) => v >= 0 && v <= 1) && rangeHon.cv.n === peers.length && rangeHon.wf.n === wfTestPeers.length },
+      { label: 'rank frequencies are ordered probabilities', ok: board.every((r) => r.model.rank_top10_freq <= r.model.rank_top25_freq && r.model.rank_top25_freq <= r.model.rank_top50_freq && r.model.rank_top50_freq <= 1 && r.model.rank_median >= 1 && r.model.rank_median <= board.length) },
+      { label: 'Top-25 stability sits in range', ok: rankStability.mean_overlap >= 0 && rankStability.mean_overlap <= 25 && rankStability.core_n >= 0 && rankStability.core_n <= 25 },
+      { label: 'NEVER FARM rows are the five lowest wages', ok: neverFarm.length === 5 && neverFarm.every((nf) => plans.every((pl) => pl.per_hour >= nf.per_hour - 1e-9 || neverFarm.some((o) => o.per_hour === pl.per_hour))) },
+      { label: 'ranked composition sums to the ranked lane', ok: composition.watchlist + composition.off_list + composition.early === lanes.ranked && composition.watchlist === snapshot.watchlist.length },
+      { label: 'cohort intervals bracket their AUCs', ok: oddsCohorts.every((c) => c.auc === null || c.auc_lo === null || (c.auc_lo <= c.auc + 1e-9 && c.auc <= c.auc_hi! + 1e-9)) },
+      { label: 'delta intervals are ordered', ok: deltaAuc.wf.lo <= deltaAuc.wf.hi && deltaAuc.cv.lo <= deltaAuc.cv.hi && deltaAuc.cohorts.every((c) => c.lo === null || c.lo <= c.hi!) },
+      { label: 'peer ablation groups cover the walk-forward peers', ok: peerAblation.reduce((s, g) => s + g.n, 0) === wfTestPeers.length },
+      { label: 'terms tables carry finite deltas', ok: valueTerms.every((t) => [t.loo_before, t.loo_after, t.wf_before, t.wf_after].every((v) => Number.isFinite(v))) && oddsTerms.every((t) => [t.cv_before, t.cv_after, t.wf_before, t.wf_after].every((v) => Number.isFinite(v))) },
       { label: 'value d-grid carries finite misses', ok: [12, 16, 24, 32].every((d) => valueEvals.some((v) => v.opts.offsetDenom === d && Number.isFinite(v.wf_miss) && Number.isFinite(v.cv_miss))) },
       { label: 'smearing grid carries finite misses', ok: smearingEvals.every((s) => Number.isFinite(s.wf_miss) && Number.isFinite(s.cv_miss) && s.factor > 0) },
       { label: 'shipped smearing is the grid winner', ok: smearingChosen.wf_miss <= Math.min(...smearingEvals.map((s) => s.wf_miss)) + 1e-12 },
       { label: 'peer blend trials carry finite misses', ok: peerBlends.every((b) => Number.isFinite(b.wf_miss) && Number.isFinite(b.cv_miss)) && peerOnlyEvals.every((b) => Number.isFinite(b.wf_miss)) },
-      { label: 'peer blend ships only on a walk-forward win', ok: !peerShipped || blendBest.wf_miss < smearingChosen.wf_miss },
+      { label: 'peer blend ships only on a pooled same-sample win', ok: !blendKept || peerSameSample.blend_miss < peerSameSample.curve_miss },
       { label: 'peer blend weights sit in [0, 1]', ok: rows.every((r) => r.peer_alpha >= 0 && r.peer_alpha <= 1 && r.peer_n_eff >= 0) },
       { label: 'cohort diagnostics cover every dated protocol', ok: oddsCohorts.reduce((s, c) => s + c.n, 0) === protocols.filter((p) => p.listed_at !== null).length },
       { label: 'cohort scores are finite or single-class', ok: oddsCohorts.every((c) => Number.isFinite(c.brier) && (c.auc === null || Number.isFinite(c.auc))) },
@@ -2078,6 +3007,47 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
     odds_cohorts: oddsCohorts,
     odds_half_life: shippedTrial.halfLife,
     odds_gate: { wf_auc: r3(gateTrial.wf_auc), wf_brier: r3(gateTrial.wf_brier) },
+    value_gate: { wf: VALUE_GATE.wf, cv: VALUE_GATE.cv },
+    cap_trials: capEvals.map((c) => ({
+      id: c.id, label: c.label, cap_usd: Math.round(c.capUsd),
+      wf_miss: r3(c.ev.wf_miss), cv_miss: r3(c.ev.cv_miss),
+      wf_high_mcap_err: r3(c.ev.wf_high_mcap_err), cv_high_mcap_err: r3(c.ev.cv_high_mcap_err),
+      wf_high_tvl_bias: r3(c.ev.wf_high_tvl_bias), cv_high_tvl_bias: r3(c.ev.cv_high_tvl_bias),
+      top10_overlap: capTop10[c.mode], kept: c.mode === capMode,
+      note: c.mode === 'none' ? 'shipped: the cap trials below were tested and rejected'
+        : `tested, rejected: high-mcap WF x${capBaseline.ev.wf_high_mcap_err.toFixed(3)}->x${c.ev.wf_high_mcap_err.toFixed(3)}, CV x${capBaseline.ev.cv_miss.toFixed(3)}->x${c.ev.cv_miss.toFixed(3)}; P80 survives as a reference line`,
+    })),
+    cap_shipped: 'none (tested, rejected)',
+    p80_reference: {
+      cap_usd: Math.round(p80RefUsd), clean_n: p80CleanN,
+      above_n: board.filter((r) => r.model.launch_vs_p80_ref > 1).length,
+      note: 'global clean-comps P80 of peer market caps; a reference line only — launch values above it carry a tail-risk flag, nothing is clipped',
+    },
+    peer_ablation: peerAblation,
+    peer_same_sample: peerSameSample,
+    distance_trials: distanceTrials,
+    peer_fallback: { tau: fallbackTau, note: fallbackNote },
+    range_honesty: rangeHon,
+    odds_gate7: { wf_auc: ODDS_GATE7.wf_auc, wf_brier: ODDS_GATE7.wf_brier, cv_auc: ODDS_GATE7.cv_auc, cv_brier: ODDS_GATE7.cv_brier },
+    odds_trials7: trials7.map((d) => ({
+      id: d.trial.id, label: d.label,
+      cv_auc: r3(d.trial.cv_auc), cv_brier: r3(d.trial.cv_brier),
+      wf_auc: r3(d.trial.wf_auc), wf_brier: r3(d.trial.wf_brier),
+      kept: shippedTrial.id === d.trial.id,
+      note: d.version === 14 ? d.note : gate7Pass(d.trial) ? `${d.note}; clears the gate` : `${d.note}; fails the gate`,
+    })),
+    odds_shipped7: shippedTrial.id === ledger6Trial.id ? 'ledger-6 ensemble (no v7 trial cleared the gate)' : `ensemble v${shippedTrial.version} · decay half-life 18mo`,
+    delta_auc: deltaAuc,
+    rank_stability: rankStability,
+    farm_wage_bar: farmWageBar, carry_rate: CARRY_RATE,
+    farm_bar_trials: farmBarTrials.map((t) => ({ ...t, kept: t.bar === farmWageBar })),
+    never_farm: neverFarm,
+    farm_sensitivity: farmSensitivity,
+    composition,
+    never_ranked: neverRanked,
+    value_terms: valueTerms,
+    odds_terms: oddsTerms,
+    terms_survived: termsSurvived,
     value_d_grid: [12, 16, 24, 32].map((d) => {
       const v = valueEvals.find((q) => q.opts.shape === valueChosen.opts.shape && q.opts.huberK === valueChosen.opts.huberK && q.opts.offsetDenom === d)!;
       return { d, wf_miss: r3(v.wf_miss), cv_miss: r3(v.cv_miss), kept: v.id === valueChosen.id };
@@ -2088,7 +3058,7 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
       wf_miss: r3(s.wf_miss), cv_miss: r3(s.cv_miss), kept: s.id === smearingChosen.id,
     })),
     value_peer: {
-      shipped: peerShipped, h: blendBest.h, k: blendBest.k,
+      shipped: blendKept, h: blendBest.h, k: blendBest.k,
       wf_miss_peer_only: r3(peerOnlyBest.wf_miss), cv_miss_peer_only: r3(peerOnlyBest.cv_miss),
       wf_miss_blend: r3(blendBest.wf_miss), cv_miss_blend: r3(blendBest.cv_miss),
       blends: peerBlends.map((b) => ({
@@ -2106,7 +3076,7 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
       .map(([category, v]) => ({ category, n: v.n, rate: v.rate, multiplier: v.multiplier }))
       .sort((a, b) => a.rate - b.rate),
     bitcoin_check: hair.bitcoin,
-    farm_net_bar: farmNetBar, hurdle_rate: HURDLE,
+    farm_wage_bar: farmWageBar, carry_rate: CARRY_RATE, hurdle_rate: HURDLE,
     offsets: [...fit.offsets.entries()].map(([category, offset]) => ({
       category, offset: r3(offset), n: peers.filter((q) => q.cat === category).length,
     })).sort((a, b) => Math.abs(b.offset) - Math.abs(a.offset)).slice(0, 10),
@@ -2130,13 +3100,13 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
     board_size: board.length,
     early_size: board.filter((r) => !watch.has(r.slug)).length,
     live_size: live.length,
-    farm_net_bar: farmNetBar, hurdle_rate: HURDLE,
+    farm_wage_bar: farmWageBar, carry_rate: CARRY_RATE, hurdle_rate: HURDLE,
     lanes, evidence,
     integrity: {
       dataset_sha256: datasetSha256, build_sha256: buildSha256,
       model_version: MODEL_VERSION, as_of: snapshot.as_of,
       checks: `${selfChecks.passed}/${selfChecks.total}`,
-      checks_scope: 'lane accounting, watchlist coverage, sort order, farm-step shapes, odds/band bounds, FARM-bar compliance, finite trial scores, shipped-odds gate, action labels',
+      checks_scope: 'lane accounting, watchlist coverage, sort order, farm-step shapes, odds/band bounds, wage-bar compliance, finite trial scores, shipped odds/value gates, cap rejection and P80 reference flags, peer same-sample coverage, MARGINAL wage-gap paths, farm sensitivity and NEVER FARM traceability, placebo rejection, range coverage, rank frequencies and Top-25 stability, NEVER FARM ordering, ranked composition, cohort and delta intervals, peer-ablation coverage, finite terms tables, action labels',
     },
     rows, live,
   };

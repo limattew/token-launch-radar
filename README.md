@@ -98,7 +98,21 @@ in the dashboard evidence, not hidden. Walk-forward trains on pre-2024 listings,
   terms too), Platt-calibrated only on pre-2024 OOF scores. Ledger-8 scores odds on a
   **465-row universe** — dated protocols that record a token or could stand on the ranked
   board (286 with token, base rate 61.5%) — while training on all 645 dated rows, so
-  printed scores measure discrimination on board-eligible rows. **Family** = brand stem
+  printed scores measure discrimination on board-eligible rows. **Inclusion audit:**
+  758 snapshot protocols (416 token / 342 pre-token); 645 dated (327/318) train every
+  odds model; 113 undated (89/24) excluded before training; 465 scored (286/179);
+  180 dated rows excluded from scoring (41/139): CEX 50 (13/37), structural 67 (28/39),
+  versioned pre-token 11 (0/11), pre-token below the $10M floor 52 (0/52) — the last two
+  are the 63 non-board-eligible pre-token rows. The rule is asymmetric by design: token
+  rows are realized outcomes kept as positive evidence (92 of the 286 would fail the
+  pre-token gate: 54 below $10M, 52 versioned), pre-token rows must be board-eligible.
+  **Estimand:** relative tokenization-propensity ranking within this pre-defined
+  candidate-eligible population, not launch probabilities outside it. Eligibility uses
+  only snapshot fields fixed before scoring (listed_at, category, name pattern, snapshot
+  TVL); every compared model scores the identical 465 rows against the identical
+  snapshot-token label, so paired deltas are like-for-like (snapshot TVL is a
+  snapshot-date screen, priced by the symmetric-gate sensitivity below). WF split inside
+  the universe: train 135 (119/16, positive-heavy), test 330 (167/163). **Family** = brand stem
   (protocol name minus version suffix, first word); family features are sibling token
   presence, sibling token rate (shrunk), largest sibling mcap (log), and sibling count,
   computed train-only / expanding-window like the category rate so no row reads its own
@@ -109,21 +123,36 @@ in the dashboard evidence, not hidden. Walk-forward trains on pre-2024 listings,
   v13 + family presence/rate 0.835/0.177, 0.688/0.237 (pass); family-stem shuffle
   placebo 0.799/0.195, 0.599/0.253 (**fails** — random-group rates lift CV but WF AUC
   falls, and the gate requires both). Family terms carry the
-  largest standardized pushes after age (sibling rate +1.05, presence +0.59). Paired ΔAUC
-  vs the ledger-7 shipped ensemble on the same universe rows (cohort-stratified, 2000
-  reps): WF **+0.063 [0.034, 0.093]**, CV **+0.076 [0.049, 0.103]**; per-cohort WF ΔAUC
-  2024 +0.039, 2025 +0.096, 2026 +0.074 — the lift concentrates in 2025–2026, so the
-  pooled WF AUC is regime-dependent, not uniform across years. Sibling presence/mcap
-  are as-of the snapshot and pools are strictly-earlier by listed_at, but sibling launch
-  dates are unknown: a sibling token launched after a row listed yet before the snapshot
-  still counts (the same cross-sectional caveat as the category rate). Ledger-7's full-snapshot headline (WF
-  0.648/0.226, CV 0.728/0.212) is a different universe, so the paired same-rows delta is
-  the honest comparison. Cohort AUCs on the universe: pre-2022 0.900 (n=11, single
-  negative), 2022 0.652 [0.404,0.854], 2023 0.513 [0.298,0.717] (**weak discrimination** —
-  family signals are thin where siblings are few; disclosed, not dropped), 2024 0.577
-  [0.448,0.699], 2025 0.615 [0.521,0.705], 2026 0.828 [0.735,0.900] (incomplete window).
-  Structural haircut: Risk Curators ×0.5 (12.8%, 39 protocols); Bitcoin-only check does
-  not trigger.
+  largest standardized pushes after age (sibling rate +1.05, presence +0.59). **Paired WF
+  ablation** (identical WF rows/split, cohort-stratified paired bootstrap, 2000 reps):
+  v16 vs v2 ΔAUC **+0.063 [0.033, 0.093]**, ΔBrier −0.019 [−0.028, −0.010] (AUC
+  0.698/0.634); v15 vs v13 +0.063 [0.034, 0.092], ΔBrier −0.020. **Strict as-of
+  recompute:** a sibling token counts only with dated evidence it existed before the
+  prediction date; the snapshot has no launch dates, so unknown-launch siblings are not
+  assumed launched — presence/max-mcap read 0, the rate reads the neutral base rate,
+  only the dated sibling count survives. Strict WF falls to **0.602/0.249** (paired
+  ΔAUC −0.032 [−0.044, −0.020], gain retained −51%; v15 strict 0.604, −48%), and
+  sibling-count-only v19 reads WF 0.602/0.254 (CV 0.775/0.203): **the WF family gain
+  does not survive strict as-of**. The family signal is a snapshot-date signal — valid
+  at the board's prediction point, where sibling token status is observed fact, and the
+  CV gain (0.831 vs 0.760) is measured in that cross-sectional regime; WF 0.698 is
+  snapshot-evidence walk-forward, bounded below by strict 0.602. **WF calibration**
+  (n=330): climatology Brier 0.250 at base rate 0.506; shipped Brier 0.231, **Brier
+  skill +0.074**, recalibration intercept −0.602 / slope 1.342 (descriptive, never fed
+  back); comparator Brier 0.254, skill −0.014. Against the pre-2024 train climatology
+  (Brier 0.391) skill would read +0.41 — not the headline, since it prices the
+  train/test regime shift (train 88% token-positive vs 51% test) as skill.
+  **Symmetric-gate sensitivity** (gate on both classes, n=373): shipped WF
+  0.653/0.249 vs no-family 0.596/0.266; CV 0.823/0.176 vs 0.754/0.205 — the family
+  gain survives the symmetric mask, so the asymmetric universe is not manufacturing
+  the lift. Per-cohort family gain (shipped AUC / no-family AUC / ΔAUC): 2023 n=75
+  0.513/0.507/+0.007 (**weak, disclosed**), 2024 n=98 0.577/0.538/+0.039, 2025 n=133
+  0.615/0.520/+0.096, 2026† n=99 0.828/0.754/+0.074 (†incomplete window); pre-2022
+  0.900 (n=11) and 2022 0.652 (n=49, Δ +0.109) print in the dashboard. The lift
+  concentrates in 2025–2026, so pooled WF is regime-dependent. Ledger-7's
+  full-snapshot headline (WF 0.648/0.226, CV 0.728/0.212) is a different universe, so
+  the paired same-rows delta is the honest comparison. Structural haircut: Risk
+  Curators ×0.5 (12.8%, 39 protocols); Bitcoin-only check does not trigger.
 - **Terms Survived.** Value dual-survived (kept + CV and WF both improve): size slope,
   category offsets, shrinkage n/(n+32), ×1.0 scale, no-chain distance — **5/8**. Peer blend
   kept on the pooled same-sample WF median without dual improvement; P80 cap **tested,
@@ -148,7 +177,10 @@ in the dashboard evidence, not hidden. Walk-forward trains on pre-2024 listings,
   T-bill carry = $7,500 × 5%/yr × 84/365 (5% stated assumption, What-if adjustable);
   expected airdrop is an **assumption** composed as score × 10% airdrop allocation ×
   pro-rata share (farmers hold 10% of TVL, share capped at 0.1%) × 50%
-  dilution/eligibility haircut. The propensity is a **risk gate** (FARM needs ≥25%), not
+  dilution/eligibility haircut. The 10% allocation is a **scenario assumption** — no
+  launch in the snapshot reports its farmer allocation. Allocation scenarios through
+  the same verdict path: 5% → FARM 0 / MARGINAL 68 / WAIT 11 / SKIP 107; 10% (base) →
+  22 / 101 / 11 / 52; 15% → 54 / 104 / 11 / 17. The propensity is a **risk gate** (FARM needs ≥25%), not
   the return signal — verdict counts re-priced under propensity scaling: ×0.5 → FARM 0 /
   MARGINAL 68 / WAIT 11 / SKIP 107; ×1 → 22 / 101 / 11 / 52; ×1.5 → 47 / 110 / 11 / 18.
   Wage-bar trials: $25/h → 57 FARM (rejected, not scarce); **$50/h → 22 FARM (shipped,

@@ -294,6 +294,18 @@ export interface PeerSameSample {
 }
 
 export interface FarmSensitivityRow { propensity_factor: number; farm_n: number; marginal_n: number; wait_n: number; skip_n: number }
+export interface UniverseAuditRow { step: string; n: number; pos: number; neg: number; note: string }
+export interface FamilyAblationRow {
+  pair: string; regime: string;
+  d_auc: number; lo: number; hi: number; d_brier: number; b_lo: number; b_hi: number;
+  auc_with: number; auc_without: number; brier_with: number; brier_without: number;
+  gain_retained: number | null;
+}
+export interface CohortFamilyRow {
+  cohort: string; n: number; pos: number; neg: number;
+  auc: number | null; brier: number; base_auc: number | null; base_brier: number;
+  d_auc: number | null; d_lo: number | null; d_hi: number | null; incomplete: boolean;
+}
 
 export interface OddsTrial7Score {
   id: string; label: string;
@@ -362,6 +374,42 @@ export interface Evidence {
   odds_trials8: OddsTrial7Score[];
   odds_shipped8: string;
   odds_full_reference: { wf_auc: number; wf_brier: number; cv_auc: number; cv_brier: number };
+  // ledger-8 review hardening: universe inclusion audit, strict as-of family recompute,
+  // paired family ablation, WF calibration, per-cohort family gain, farm allocation
+  // scenarios, and a symmetric-gate sensitivity for the asymmetric inclusion rule.
+  universe_audit: {
+    rows: UniverseAuditRow[];
+    excluded_breakdown: UniverseAuditRow[];
+    wf_split: { train_n: number; train_pos: number; train_neg: number; test_n: number; test_pos: number; test_neg: number };
+    asymmetry: { token_below_floor: number; token_versioned: number; token_would_fail_pretoken_gate: number; pretoken_excluded_gate: number };
+    eligibility_fields: string[];
+    estimand: string;
+    scoring_note: string;
+  };
+  family_asof: {
+    rule: string;
+    shipped_wf_auc: number; shipped_wf_brier: number;
+    strict_wf_auc: number; strict_wf_brier: number;
+    count_only_wf_auc: number; count_only_wf_brier: number;
+    count_only_cv_auc: number; count_only_cv_brier: number;
+    gain_retained_auc: number | null; gain_retained_brier: number | null;
+  };
+  family_ablation: FamilyAblationRow[];
+  wf_calibration: {
+    n: number; base_rate: number; baseline_brier: number;
+    train_base_rate: number; train_climatology_brier: number; shipped_bss_vs_train_climatology: number;
+    shipped: { brier: number; bss: number; intercept: number; slope: number; mean_pred: number; observed: number };
+    comparator: { brier: number; bss: number; intercept: number; slope: number; mean_pred: number; observed: number };
+    note: string;
+  };
+  cohort_family: CohortFamilyRow[];
+  farm_allocation: { allocation: number; farm_n: number; marginal_n: number; wait_n: number; skip_n: number; note: string }[];
+  symmetric_gate: {
+    n: number; pos: number; neg: number;
+    shipped_wf_auc: number; shipped_wf_brier: number; shipped_cv_auc: number; shipped_cv_brier: number;
+    base_wf_auc: number; base_wf_brier: number; base_cv_auc: number; base_cv_brier: number;
+    note: string;
+  };
   recompute: { formula: string; n: number; ok_n: number; tolerance: string };
   farm_frame: { capital_usd: number; hold_days: number; carry_rate: number; note: string };
   delta_auc: {
@@ -1118,15 +1166,17 @@ const ODDS_LABELS_V15 = [...ODDS_LABELS_V13, ...FAMILY_LABELS];
 const ODDS_LABELS_V16 = [...ODDS_LABELS_V2, ...FAMILY_LABELS];
 const ODDS_LABELS_V17 = [...ODDS_LABELS_V13, 'family already records a token', 'family token rate'];
 const ODDS_LABELS_V18 = [...ODDS_LABELS_V16]; // placebo: same terms, brand stems permuted
+const ODDS_LABELS_V19 = [...ODDS_LABELS_V2, 'family siblings (log)']; // count-only family: dated protocol existence, no sibling token read
 const ODDS_LABELS_BY_VERSION: Record<number, string[]> = {
   1: ODDS_LABELS_V1, 2: ODDS_LABELS_V2, 3: ODDS_LABELS_V3,
   4: ODDS_LABELS_V4, 5: ODDS_LABELS_V5, 6: ODDS_LABELS_V6, 7: ODDS_LABELS_V7,
   8: ODDS_LABELS_V8, 9: ODDS_LABELS_V9, 10: ODDS_LABELS_V10, 11: ODDS_LABELS_V11,
   12: ODDS_LABELS_V12, 13: ODDS_LABELS_V13, 14: ODDS_LABELS_V14,
   15: ODDS_LABELS_V15, 16: ODDS_LABELS_V16, 17: ODDS_LABELS_V17, 18: ODDS_LABELS_V18,
+  19: ODDS_LABELS_V19,
 };
 
-type OddsVersion = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18;
+type OddsVersion = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19;
 
 /**
  * Protocol family (ledger-8): the brand stem shared by sibling products of one team —
@@ -1155,6 +1205,23 @@ export function inOddsUniverse(p: SnapshotProtocol): boolean {
   if (p.listed_at === null) return false;
   if (hasToken(p)) return p.category !== 'CEX' && !isStructural(p);
   return isRankable(p) && !isStructural(p) && p.tvl_usd >= RANK_FLOOR_USD;
+}
+
+/**
+ * Symmetric-gate sensitivity universe: the board-eligibility gate applied to BOTH
+ * classes (dated, non-CEX, non-structural, non-versioned name, TVL at or above the
+ * ranking floor). The shipped universe is asymmetric by design (see the audit): a
+ * token-recording row is a realized outcome and stays in as positive evidence even
+ * below the floor, while a pre-token row must be board-eligible because the board
+ * only ever ranks eligible pre-token rows. This symmetric variant prices what the
+ * asymmetry is worth: the shipped configuration and its no-family base re-scored
+ * under the symmetric mask, same training rows, same label.
+ */
+export function inSymmetricUniverse(p: SnapshotProtocol): boolean {
+  if (p.listed_at === null) return false;
+  if (p.category === 'CEX' || isStructural(p)) return false;
+  if (VERSIONED.test(p.name)) return false;
+  return p.tvl_usd >= RANK_FLOOR_USD;
 }
 
 /** Age-spline knots (days) on the log10(age+30) scale the v2 log-age term already uses. */
@@ -1208,7 +1275,7 @@ function decayWeights(protocols: SnapshotProtocol[], trainList: number[], pointD
  * sees earlier test rows' labels only as the snapshot records them; the walk-forward split is
  * where this mode is used). Rows with no listed_at get the training global rate.
  */
-function oddsFeatures(protocols: SnapshotProtocol[], asOf: string, trainIdx: Set<number>, version: OddsVersion, rateMode: 'train' | 'expanding'): number[][] {
+function oddsFeatures(protocols: SnapshotProtocol[], asOf: string, trainIdx: Set<number>, version: OddsVersion, rateMode: 'train' | 'expanding', famMode: 'snapshot' | 'strict' = 'snapshot'): number[][] {
   const ages = protocols.map((p) => ageDays(asOf, p.listed_at));
   const knownAges = ages.filter((a): a is number => a !== null);
   const medAge = median(knownAges);
@@ -1364,6 +1431,17 @@ function oddsFeatures(protocols: SnapshotProtocol[], asOf: string, trainIdx: Set
     // only (leave-one-out by construction), expanding mode reads dated protocols listed
     // strictly before the row (same-date rows never see each other). A row's own token
     // status never enters its own family features.
+    // Two evidence regimes for the sibling TOKEN terms. 'snapshot' (shipped): a sibling
+    // listed before the row counts with its snapshot token status and mcap — correct for
+    // the board's prediction point (the snapshot date), where sibling token status is an
+    // observed fact, but an upper bound on what was knowable at the row's listing date,
+    // because the snapshot records no token launch dates. 'strict' (as-of audit): a
+    // sibling token counts only with dated evidence it existed before the row's date;
+    // the snapshot carries no launch dates, so under the conservative rule no sibling
+    // token counts — famHas and famMaxLogMcap read 0 and famRate reads the neutral
+    // training base rate (unknown-launch siblings are not assumed to have launched, and
+    // are not counted as tokenless either). The sibling COUNT survives in both regimes:
+    // protocol existence is dated by listed_at, so famLogN is as-of clean.
     let famHas = 0;
     let famRate = globalRate;
     let famMaxLogMcap = 0;
@@ -1381,14 +1459,14 @@ function oddsFeatures(protocols: SnapshotProtocol[], asOf: string, trainIdx: Set
       for (const j of famPool) {
         if (stemOf(j) !== stem) continue;
         n++;
-        if (hasToken(protocols[j]!)) {
+        if (famMode !== 'strict' && hasToken(protocols[j]!)) {
           tok++;
           const m = protocols[j]!.mcap_usd;
           if (m !== null) famMaxLogMcap = Math.max(famMaxLogMcap, Math.log10(Math.max(m, 1)));
         }
       }
       famHas = tok > 0 ? 1 : 0;
-      famRate = (tok + 5 * globalRate) / (n + 5);
+      famRate = famMode === 'strict' ? globalRate : (tok + 5 * globalRate) / (n + 5);
       famLogN = Math.log10(1 + n);
     }
     return { pct, share, knn, changePct, famHas, famRate, famMaxLogMcap, famLogN };
@@ -1457,6 +1535,7 @@ function oddsFeatures(protocols: SnapshotProtocol[], asOf: string, trainIdx: Set
       extraFeatures[i]!.famHas, extraFeatures[i]!.famRate];
     if (version === 18) return [...v2,
       extraFeatures[i]!.famHas, extraFeatures[i]!.famRate, extraFeatures[i]!.famMaxLogMcap, extraFeatures[i]!.famLogN];
+    if (version === 19) return [...v2, extraFeatures[i]!.famLogN];
     return [
       ...v2,
       logTvl * window,
@@ -1481,7 +1560,7 @@ interface OddsRawEval {
  * 5-fold CV (train-mode rates, decay point = snapshot date), walk-forward (expanding rates
  * for v2+, decay point = the split), and pre-2024 5-fold out-of-fold scores for Platt.
  */
-function evalLogistic(protocols: SnapshotProtocol[], asOf: string, y: number[], version: OddsVersion, lambda: number, halfLife: number | null): OddsRawEval {
+function evalLogistic(protocols: SnapshotProtocol[], asOf: string, y: number[], version: OddsVersion, lambda: number, halfLife: number | null, famMode: 'snapshot' | 'strict' = 'snapshot'): OddsRawEval {
   const allIdx = new Set(protocols.map((_, i) => i));
   const cvScores = new Array(protocols.length).fill(0) as number[];
   {
@@ -1498,7 +1577,9 @@ function evalLogistic(protocols: SnapshotProtocol[], asOf: string, y: number[], 
   }
   const wfTrain = protocols.map((p, i) => i).filter((i) => protocols[i]!.listed_at !== null && protocols[i]!.listed_at! < WF_SPLIT);
   const wfTest = protocols.map((p, i) => i).filter((i) => protocols[i]!.listed_at !== null && protocols[i]!.listed_at! >= WF_SPLIT);
-  const wfX = oddsFeatures(protocols, asOf, new Set(wfTrain), version, version >= 2 ? 'expanding' : 'train');
+  // famMode 'strict' applies to the walk-forward read only (the temporal claim); CV and
+  // the Platt OOF stay in the shipped snapshot regime so the calibration path is unchanged.
+  const wfX = oddsFeatures(protocols, asOf, new Set(wfTrain), version, version >= 2 ? 'expanding' : 'train', famMode);
   const wfFit = fitOdds(wfTrain.map((i) => wfX[i]!), wfTrain.map((i) => y[i]!), lambda, decayWeights(protocols, wfTrain, WF_SPLIT, halfLife));
   const wfScores = wfTest.map((i) => oddsPredict(wfFit, wfX[i]!));
   const wfY = wfTest.map((i) => y[i]!);
@@ -1590,6 +1671,52 @@ function plattPredict(p: number, cal: { a: number; b: number }): number {
   return sigmoid(cal.a + cal.b * Math.log(c / (1 - c)));
 }
 
+/**
+ * Descriptive calibration read on held-out scores: Brier skill against the sample
+ * climatology (constant = the scored rows' own base rate) plus the logistic
+ * recalibration intercept/slope from logit(y) ~ a + b*logit(p), fitted on the same
+ * held-out rows it describes. Intercept 0 / slope 1 is perfect calibration; slope
+ * below 1 reads overconfident spread, above 1 underconfident. It is a diagnostic of
+ * the printed scores, never fed back into them (the shipped calibration is the
+ * pre-2024-OOF Platt above).
+ */
+function calibrationRead(scores: number[], y: number[]): { brier: number; baseline_brier: number; bss: number; intercept: number; slope: number; mean_pred: number; observed: number } {
+  const n = scores.length;
+  const observed = y.reduce((s, v) => s + v, 0) / Math.max(n, 1);
+  const meanPred = scores.reduce((s, v) => s + v, 0) / Math.max(n, 1);
+  const baseBrier = y.reduce((s, v) => s + (observed - v) ** 2, 0) / Math.max(n, 1);
+  const br = brier(scores, y);
+  const z = scores.map((p) => {
+    const c = clamp(p, 0.001, 0.999);
+    return Math.log(c / (1 - c));
+  });
+  let a = 0;
+  let b = 1;
+  for (let iter = 0; iter < 100; iter++) {
+    let ga = 0, gb = 0, haa = 0, hab = 0, hbb = 0;
+    for (let i = 0; i < n; i++) {
+      const p = sigmoid(a + b * z[i]!);
+      const w = Math.max(p * (1 - p), 1e-6);
+      const r = p - y[i]!;
+      ga += r; gb += r * z[i]!;
+      haa += w; hab += w * z[i]!; hbb += w * z[i]! * z[i]!;
+    }
+    const det = haa * hbb - hab * hab;
+    if (!Number.isFinite(det) || Math.abs(det) < 1e-12) break;
+    const da = (ga * hbb - gb * hab) / det;
+    const db = (gb * haa - ga * hab) / det;
+    if (!Number.isFinite(da) || !Number.isFinite(db)) break;
+    a -= da; b -= db;
+    if (Math.max(Math.abs(da), Math.abs(db)) < 1e-10) break;
+  }
+  return {
+    brier: r3(br), baseline_brier: r3(baseBrier),
+    bss: baseBrier > 0 ? r3(1 - br / baseBrier) : 0,
+    intercept: r3(a), slope: r3(b),
+    mean_pred: r3(meanPred), observed: r3(observed),
+  };
+}
+
 interface OddsVariantEval {
   version: OddsVersion; lambda: number;
   cv_auc: number; cv_brier: number; wf_auc: number;
@@ -1649,7 +1776,7 @@ function hazardBandIndex(age: number): number {
 
 interface HazardFit { fit: OddsFit; medAge: number }
 
-function hazardCovariates(protocols: SnapshotProtocol[], asOf: string, trainIdx: Set<number>, rateMode: 'train' | 'expanding', withFamily = false): number[][] {
+function hazardCovariates(protocols: SnapshotProtocol[], asOf: string, trainIdx: Set<number>, rateMode: 'train' | 'expanding', withFamily = false, famMode: 'snapshot' | 'strict' = 'snapshot'): number[][] {
   const X4 = oddsFeatures(protocols, asOf, trainIdx, 4, rateMode);
   // v4 layout: [logTvl, logAge, ageUnknown, change, changeUnknown, rate, chains, eth,
   //             window, over3y, velocity, changeXsize, pct, share]
@@ -1657,7 +1784,7 @@ function hazardCovariates(protocols: SnapshotProtocol[], asOf: string, trainIdx:
   if (!withFamily) return base;
   // ledger-8: the hazard half reads the same family signals as the logistic half
   // (v15 layout appends famHas, famRate, famMaxLogMcap, famLogN at indices 17-20)
-  const X15 = oddsFeatures(protocols, asOf, trainIdx, 15, rateMode);
+  const X15 = oddsFeatures(protocols, asOf, trainIdx, 15, rateMode, famMode);
   return base.map((row, i) => [...row, X15[i]![17]!, X15[i]![18]!]);
 }
 
@@ -1666,10 +1793,10 @@ function hazardBandRow(cov: number[], band: number): number[] {
   return [...dummies, ...cov];
 }
 
-function fitHazard(protocols: SnapshotProtocol[], asOf: string, y: number[], trainList: number[], lambda: number, rateMode: 'train' | 'expanding', protocolWeights?: number[], withFamily = false): HazardFit {
+function fitHazard(protocols: SnapshotProtocol[], asOf: string, y: number[], trainList: number[], lambda: number, rateMode: 'train' | 'expanding', protocolWeights?: number[], withFamily = false, famMode: 'snapshot' | 'strict' = 'snapshot'): HazardFit {
   const ages = protocols.map((p) => ageDays(asOf, p.listed_at));
   const medAge = median(ages.filter((a): a is number => a !== null));
-  const covs = hazardCovariates(protocols, asOf, new Set(trainList), rateMode, withFamily);
+  const covs = hazardCovariates(protocols, asOf, new Set(trainList), rateMode, withFamily, famMode);
   const rowsX: number[][] = [];
   const rowsY: number[] = [];
   const rowsW: number[] = [];
@@ -1709,7 +1836,7 @@ interface HazardEval {
 
 /** Hazard evaluation on the same folds and walk-forward split as the logistic combos,
  *  with optional time-decay weights (decay point: snapshot for CV, the split for WF/OOF). */
-function evalHazard(protocols: SnapshotProtocol[], asOf: string, y: number[], lambda: number, halfLife: number | null = null, withFamily = false): HazardEval {
+function evalHazard(protocols: SnapshotProtocol[], asOf: string, y: number[], lambda: number, halfLife: number | null = null, withFamily = false, famMode: 'snapshot' | 'strict' = 'snapshot'): HazardEval {
   const ages = protocols.map((p) => ageDays(asOf, p.listed_at));
   const cvScores = new Array(protocols.length).fill(0) as number[];
   {
@@ -1725,8 +1852,9 @@ function evalHazard(protocols: SnapshotProtocol[], asOf: string, y: number[], la
   }
   const wfTrain = protocols.map((p, i) => i).filter((i) => protocols[i]!.listed_at !== null && protocols[i]!.listed_at! < WF_SPLIT);
   const wfTest = protocols.map((p, i) => i).filter((i) => protocols[i]!.listed_at !== null && protocols[i]!.listed_at! >= WF_SPLIT);
-  const hf = fitHazard(protocols, asOf, y, wfTrain, lambda, 'expanding', decayWeights(protocols, wfTrain, WF_SPLIT, halfLife), withFamily);
-  const covs = hazardCovariates(protocols, asOf, new Set(wfTrain), 'expanding', withFamily);
+  // famMode 'strict' applies to the walk-forward read only, mirroring evalLogistic.
+  const hf = fitHazard(protocols, asOf, y, wfTrain, lambda, 'expanding', decayWeights(protocols, wfTrain, WF_SPLIT, halfLife), withFamily, famMode);
+  const covs = hazardCovariates(protocols, asOf, new Set(wfTrain), 'expanding', withFamily, famMode);
   const wfScores = wfTest.map((i) => hazardPredict(hf, covs, ages, i).byNow);
   const wfY = wfTest.map((i) => y[i]!);
   const oof = (() => {
@@ -2088,7 +2216,7 @@ interface FarmEconomics {
  * points dilution and eligibility risk). Net after carry, divided by active hours (2h setup plus 0.25h per week), is
  * the farmer's wage.
  */
-function farmEconomics(p: SnapshotProtocol, ev: number, p12: number): FarmEconomics {
+function farmEconomics(p: SnapshotProtocol, ev: number, p12: number, allocation: number = AIRDROP_ALLOCATION): FarmEconomics {
   const chain = p.chains.length > 0 ? p.chains[0]! : 'Ethereum';
   const gas = gasFor(chain);
   const capital = FARM_CAPITAL_USD;
@@ -2096,7 +2224,7 @@ function farmEconomics(p: SnapshotProtocol, ev: number, p12: number): FarmEconom
   const txs = 18; // fund 1 + open 2 + weekly 12 + second action 1 + claim 1 + unwind 1
   const gasTotal = txs * gas;
   const userShare = Math.min(capital / (p.tvl_usd * 0.1), 0.001);
-  const expected = ev * AIRDROP_ALLOCATION * userShare * 0.5;
+  const expected = ev * allocation * userShare * 0.5;
   const carry = capital * CARRY_RATE * (hold / 365);
   const costs = gasTotal + carry;
   const net = expected - costs;
@@ -2439,17 +2567,19 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
   const makeEnsembleEvaluator = (arr: SnapshotProtocol[], yArr: number[], globalIdx: number[], mask?: Set<number>) => {
     const inMask = (i: number): boolean => mask === undefined || mask.has(i);
     const hazardCache = new Map<string, HazardEval>();
-    const hazardFor = (halfLife: number | null, withFamily: boolean): HazardEval => {
-      const key = `${halfLife === null ? 'inf' : halfLife}|${withFamily ? 'fam' : 'base'}`;
+    const hazardFor = (halfLife: number | null, withFamily: boolean, famMode: 'snapshot' | 'strict' = 'snapshot'): HazardEval => {
+      const key = `${halfLife === null ? 'inf' : halfLife}|${withFamily ? 'fam' : 'base'}|${famMode}`;
       const hit = hazardCache.get(key);
       if (hit !== undefined) return hit;
-      const haz = evalHazard(arr, snapshot.as_of, yArr, 1, halfLife, withFamily);
+      const haz = evalHazard(arr, snapshot.as_of, yArr, 1, halfLife, withFamily, famMode);
       hazardCache.set(key, haz);
       return haz;
     };
-    return (version: OddsVersion, halfLife: number | null): EnsembleTrial => {
-      const log = evalLogistic(arr, snapshot.as_of, yArr, version, 1, halfLife);
-      const haz = hazardFor(halfLife, version >= 15);
+    return (version: OddsVersion, halfLife: number | null, famMode: 'snapshot' | 'strict' = 'snapshot'): EnsembleTrial => {
+      const log = evalLogistic(arr, snapshot.as_of, yArr, version, 1, halfLife, famMode);
+      // v19 is the count-only family ablation: its hazard half must not read the sibling
+      // token terms, or the ablation would stop being count-only.
+      const haz = hazardFor(halfLife, version >= 15 && version !== 19, famMode);
       const cvAll = log.cvScores.map((p, i) => 0.5 * p + 0.5 * haz.cvScores[i]!);
       const cvIdx = arr.map((_, i) => i).filter(inMask);
       const cvScores = cvIdx.map((i) => cvAll[i]!);
@@ -2670,6 +2800,219 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
     };
   })();
 
+  // ---- ledger-8 review hardening: universe audit, strict as-of family recompute,
+  // paired family ablation, WF calibration, per-cohort family gain, symmetric gate ----
+  //
+  // Universe inclusion audit. The shipped universe is asymmetric by design and the
+  // asymmetry is the estimand, stated here in numbers: a token-recording row is a
+  // realized outcome and stays in as positive evidence (dated, non-CEX,
+  // non-structural), while a pre-token row must be board-eligible (additionally
+  // non-versioned and at or above the $10M ranking floor) because the board only
+  // ever ranks eligible pre-token rows — scoring discrimination on pre-token rows
+  // the board would never rank would measure the wrong population. The audit prints
+  // every step from the 758-row snapshot to the 465-row scoring universe, the 180
+  // excluded dated rows split by reason, and how many included token rows would
+  // fail the pre-token gate (the size of the asymmetry). Eligibility reads only
+  // snapshot fields fixed before scoring (listed_at, category, name pattern,
+  // snapshot TVL); the label is snapshot token presence, so no post-snapshot
+  // information exists anywhere in the inputs. One cross-sectional caveat stands:
+  // snapshot TVL is measured at the snapshot date, so the mask is a snapshot-date
+  // screen — applied identically to the shipped model, the comparator, every trial
+  // and every ablation below, on the identical rows with the identical label, which
+  // keeps every paired comparison like-for-like. The symmetric-gate sensitivity
+  // prices the mask choice itself.
+  const countPN = (rows: SnapshotProtocol[]): { n: number; pos: number; neg: number } => {
+    const pos = rows.filter(hasToken).length;
+    return { n: rows.length, pos, neg: rows.length - pos };
+  };
+  const datedRows = protocols.filter((p) => p.listed_at !== null);
+  const undatedRows = protocols.filter((p) => p.listed_at === null);
+  const universeRows = datedRows.filter(inOddsUniverse);
+  const excludedRows = datedRows.filter((p) => !inOddsUniverse(p));
+  const exclCex = excludedRows.filter((p) => p.category === 'CEX');
+  const exclStruct = excludedRows.filter((p) => p.category !== 'CEX' && isStructural(p));
+  const exclVersioned = excludedRows.filter((p) => p.category !== 'CEX' && !isStructural(p) && VERSIONED.test(p.name));
+  const exclFloor = excludedRows.filter((p) => p.category !== 'CEX' && !isStructural(p) && !VERSIONED.test(p.name));
+  const uniTok = universeRows.filter(hasToken);
+  const universeAudit = {
+    rows: [
+      { step: 'Snapshot protocols', ...countPN(protocols), note: 'DefiLlama snapshot, 2026-11-14' },
+      { step: 'Dated (listed_at recorded) — training rows', ...countPN(datedRows), note: 'all 645 train every odds model' },
+      { step: 'Undated — excluded before training', ...countPN(undatedRows), note: 'no listed_at: cannot be placed in time, age or walk-forward' },
+      { step: 'Scoring universe — dated, token-recording or board-eligible', ...countPN(universeRows), note: 'every printed odds score is measured on these rows' },
+      { step: 'Dated but excluded from scoring', ...countPN(excludedRows), note: 'still train the models; never scored, never ranked' },
+    ],
+    excluded_breakdown: [
+      { step: 'CEX category', ...countPN(exclCex), note: 'centralized exchanges do not launch DeFi tokens' },
+      { step: 'Structural (bridge / wrapped / restaked-BTC / exchange-prefix)', ...countPN(exclStruct), note: 'token status is structural, not a launch decision' },
+      { step: 'Versioned pre-token name (v2/v3 pool duplicate)', ...countPN(exclVersioned), note: 'non-board-eligible: the unversioned sibling carries the brand' },
+      { step: 'Pre-token below the $10M ranking floor', ...countPN(exclFloor), note: 'non-board-eligible: under the board TVL floor' },
+    ],
+    wf_split: (() => {
+      const tr = universeRows.filter((p) => p.listed_at! < WF_SPLIT);
+      const te = universeRows.filter((p) => p.listed_at! >= WF_SPLIT);
+      const a = countPN(tr); const b = countPN(te);
+      return { train_n: a.n, train_pos: a.pos, train_neg: a.neg, test_n: b.n, test_pos: b.pos, test_neg: b.neg };
+    })(),
+    asymmetry: {
+      token_below_floor: uniTok.filter((p) => p.tvl_usd < RANK_FLOOR_USD).length,
+      token_versioned: uniTok.filter((p) => VERSIONED.test(p.name)).length,
+      token_would_fail_pretoken_gate: uniTok.filter((p) => VERSIONED.test(p.name) || p.tvl_usd < RANK_FLOOR_USD).length,
+      pretoken_excluded_gate: excludedRows.filter((p) => !hasToken(p) && p.category !== 'CEX' && !isStructural(p)).length,
+    },
+    eligibility_fields: ['listed_at (dated)', 'category (CEX screen)', 'name pattern (structural / versioned screens)', 'snapshot TVL vs $10M floor (pre-token rows only)'],
+    estimand: 'Relative tokenization-propensity ranking within the pre-defined candidate-eligible population: dated protocols that either already record a token (realized outcomes, kept as positive evidence) or are board-eligible pre-token rows — the population the board ranks. Scores compare rows inside this population; they are not launch probabilities for protocols outside it.',
+    scoring_note: 'Identical sample, identical label: the shipped model, the ledger-7 comparator, every trial and every ablation are scored on the same 465 universe rows against the same snapshot-token label (mcap/gecko_id/symbol recorded); training reads all 645 dated rows. Eligibility uses only snapshot fields fixed before scoring — no post-snapshot information exists in the inputs. Disclosed caveat: snapshot TVL is a snapshot-date measurement, so the mask is a snapshot-date screen; because it is identical for every compared model, paired deltas stay like-for-like, and the symmetric-gate sensitivity below prices the mask choice.',
+  };
+
+  // Paired family ablation + strict as-of recompute, same universe, same WF split.
+  // The ablation pairs each family configuration with its own no-family base on the
+  // identical walk-forward test rows (v16 vs v2; v15 vs v13), cohort-stratified
+  // paired bootstrap, 2000 replicates. The strict regime re-scores the family
+  // configurations with sibling token terms neutralized (no dated launch evidence
+  // in the snapshot; unknown-launch siblings are not assumed to have launched),
+  // keeping only the dated sibling-count term; v19 ships that count term alone in
+  // the logistic half with a family-blind hazard half.
+  const fam16Trial = trials8.find((d) => d.version === 16)!.trial;
+  const fam15Trial = trials8.find((d) => d.version === 15 && d.halfLife === 18)!.trial;
+  const v2UniverseTrial = evalTrialU(2, 18);
+  const strict16Trial = evalTrialU(16, 18, 'strict');
+  const strict15Trial = evalTrialU(15, 18, 'strict');
+  const count19Trial = evalTrialU(19, 18);
+  const wfScoreMap = (t: EnsembleTrial): Map<number, number> =>
+    new Map(t.wfTest.map((idx, k) => [t.globalIdx[idx]!, t.wfScores[k]!]));
+  const pairedWf = (a: EnsembleTrial, b: EnsembleTrial, seed: number): DeltaResult => {
+    const rows = b.wfTest.map((idx) => b.globalIdx[idx]!);
+    const aMap = wfScoreMap(a);
+    // Paired means identical rows: both trials must cover exactly this WF test
+    // set with finite scores, or the delta would silently compare two samples.
+    if (a.wfTest.length !== rows.length || rows.some((g) => !aMap.has(g) || !Number.isFinite(aMap.get(g)!))) {
+      throw new Error('paired WF ablation: trials do not cover identical WF rows');
+    }
+    const cohort = (k: number): string => cohortOf(protocols[rows[k]!]!.listed_at!);
+    return pairedDelta(rows.map((g) => aMap.get(g)!), b.wfScores, rows.map((g) => y[g]!), cohort, cohort, seed, 2000);
+  };
+  const abl16 = pairedWf(v2UniverseTrial, fam16Trial, 97541);
+  const abl15 = pairedWf(gate8Base, fam15Trial, 97542);
+  const abl16Strict = pairedWf(v2UniverseTrial, strict16Trial, 97543);
+  const abl15Strict = pairedWf(gate8Base, strict15Trial, 97544);
+  const abl19 = pairedWf(v2UniverseTrial, count19Trial, 97545);
+  const retained = (strictD: number, snapD: number): number | null =>
+    Math.abs(snapD) >= 0.002 ? r3(strictD / snapD) : null;
+  const familyAblation: FamilyAblationRow[] = [
+    {
+      pair: 'v16 (v2 + family) vs v2 — shipped configuration', regime: 'snapshot family evidence',
+      d_auc: abl16.d_auc, lo: abl16.lo, hi: abl16.hi, d_brier: abl16.d_brier, b_lo: abl16.b_lo, b_hi: abl16.b_hi,
+      auc_with: r3(fam16Trial.wf_auc), auc_without: r3(v2UniverseTrial.wf_auc),
+      brier_with: r3(fam16Trial.wf_brier), brier_without: r3(v2UniverseTrial.wf_brier), gain_retained: null,
+    },
+    {
+      pair: 'v15 (v13 + family) vs v13 (ledger-7 config)', regime: 'snapshot family evidence',
+      d_auc: abl15.d_auc, lo: abl15.lo, hi: abl15.hi, d_brier: abl15.d_brier, b_lo: abl15.b_lo, b_hi: abl15.b_hi,
+      auc_with: r3(fam15Trial.wf_auc), auc_without: r3(gate8Base.wf_auc),
+      brier_with: r3(fam15Trial.wf_brier), brier_without: r3(gate8Base.wf_brier), gain_retained: null,
+    },
+    {
+      pair: 'v16 vs v2 — strict as-of family', regime: 'strict as-of (sibling token terms neutralized)',
+      d_auc: abl16Strict.d_auc, lo: abl16Strict.lo, hi: abl16Strict.hi, d_brier: abl16Strict.d_brier, b_lo: abl16Strict.b_lo, b_hi: abl16Strict.b_hi,
+      auc_with: r3(strict16Trial.wf_auc), auc_without: r3(v2UniverseTrial.wf_auc),
+      brier_with: r3(strict16Trial.wf_brier), brier_without: r3(v2UniverseTrial.wf_brier),
+      gain_retained: retained(abl16Strict.d_auc, abl16.d_auc),
+    },
+    {
+      pair: 'v15 vs v13 — strict as-of family', regime: 'strict as-of (sibling token terms neutralized)',
+      d_auc: abl15Strict.d_auc, lo: abl15Strict.lo, hi: abl15Strict.hi, d_brier: abl15Strict.d_brier, b_lo: abl15Strict.b_lo, b_hi: abl15Strict.b_hi,
+      auc_with: r3(strict15Trial.wf_auc), auc_without: r3(gate8Base.wf_auc),
+      brier_with: r3(strict15Trial.wf_brier), brier_without: r3(gate8Base.wf_brier),
+      gain_retained: retained(abl15Strict.d_auc, abl15.d_auc),
+    },
+    {
+      pair: 'v19 (v2 + sibling count only) vs v2', regime: 'dated sibling count only — as-of clean by construction',
+      d_auc: abl19.d_auc, lo: abl19.lo, hi: abl19.hi, d_brier: abl19.d_brier, b_lo: abl19.b_lo, b_hi: abl19.b_hi,
+      auc_with: r3(count19Trial.wf_auc), auc_without: r3(v2UniverseTrial.wf_auc),
+      brier_with: r3(count19Trial.wf_brier), brier_without: r3(v2UniverseTrial.wf_brier),
+      gain_retained: retained(abl19.d_auc, abl16.d_auc),
+    },
+  ];
+  const familyAsof = {
+    rule: 'Strict as-of: at each prediction date a sibling token counts only with dated evidence it existed before that date. The snapshot records no token launch dates, so under the conservative rule unknown-launch siblings are not assumed to have launched: sibling presence and max-mcap read 0, the sibling rate reads the neutral training base rate, and only the sibling count (protocol existence, dated by listed_at) survives. The shipped board predicts at the snapshot date, where sibling token status is an observed fact; the strict recompute bounds the temporal-generalization claim, it does not change the shipped scores.',
+    shipped_wf_auc: r3(fam16Trial.wf_auc), shipped_wf_brier: r3(fam16Trial.wf_brier),
+    strict_wf_auc: r3(strict16Trial.wf_auc), strict_wf_brier: r3(strict16Trial.wf_brier),
+    count_only_wf_auc: r3(count19Trial.wf_auc), count_only_wf_brier: r3(count19Trial.wf_brier),
+    count_only_cv_auc: r3(count19Trial.cv_auc), count_only_cv_brier: r3(count19Trial.cv_brier),
+    gain_retained_auc: retained(abl16Strict.d_auc, abl16.d_auc),
+    gain_retained_brier: retained(abl16Strict.d_brier, abl16.d_brier),
+  };
+
+  // Symmetric-gate sensitivity: the board-eligibility gate applied to both classes.
+  const symMask = new Set(dIdx.map((g, k) => (inSymmetricUniverse(protocols[g]!) ? k : -1)).filter((k) => k >= 0));
+  const evalTrialSym = makeEnsembleEvaluator(dProtocols, yD, dIdx, symMask);
+  const sym16Trial = evalTrialSym(16, 18);
+  const sym2Trial = evalTrialSym(2, 18);
+  const symCounts = countPN(datedRows.filter(inSymmetricUniverse));
+  const symmetricGate = {
+    n: symCounts.n, pos: symCounts.pos, neg: symCounts.neg,
+    shipped_wf_auc: r3(sym16Trial.wf_auc), shipped_wf_brier: r3(sym16Trial.wf_brier),
+    shipped_cv_auc: r3(sym16Trial.cv_auc), shipped_cv_brier: r3(sym16Trial.cv_brier),
+    base_wf_auc: r3(sym2Trial.wf_auc), base_wf_brier: r3(sym2Trial.wf_brier),
+    base_cv_auc: r3(sym2Trial.cv_auc), base_cv_brier: r3(sym2Trial.cv_brier),
+    note: 'Sensitivity, not a second headline: the same training rows and label, scored under a symmetric mask that also drops token rows failing the pre-token gate (versioned name or below $10M TVL). The family gain under the symmetric mask is the check that the asymmetric universe is not manufacturing the lift.',
+  };
+
+  // WF calibration read: climatology baseline Brier, Brier skill score, and the
+  // descriptive recalibration intercept/slope on the identical WF test rows.
+  const wfCalRows = shippedTrial.wfTest.map((idx) => shippedTrial.globalIdx[idx]!);
+  const wfCalY = wfCalRows.map((g) => y[g]!);
+  const gate8WfMap = wfScoreMap(gate8Base);
+  const calShipped = calibrationRead(shippedTrial.wfScores, wfCalY);
+  const calComparator = calibrationRead(wfCalRows.map((g) => gate8WfMap.get(g)!), wfCalY);
+  // Train-rate climatology, printed only to price the regime shift: scoring the
+  // shipped Brier against the pre-2024 base rate (88% token-positive) would
+  // credit the model for the train/test base-rate gap, so the headline BSS
+  // stays against the WF-test climatology above.
+  const trainBaseRate = universeAudit.wf_split.train_pos / Math.max(universeAudit.wf_split.train_n, 1);
+  const trainClimBrier = wfCalY.reduce((s, v) => s + (trainBaseRate - v) ** 2, 0) / Math.max(wfCalY.length, 1);
+  const wfCalibration = {
+    n: wfCalRows.length, base_rate: calShipped.observed, baseline_brier: calShipped.baseline_brier,
+    train_base_rate: r3(trainBaseRate), train_climatology_brier: r3(trainClimBrier),
+    shipped_bss_vs_train_climatology: trainClimBrier > 0 ? r3(1 - calShipped.brier / trainClimBrier) : 0,
+    shipped: { brier: calShipped.brier, bss: calShipped.bss, intercept: calShipped.intercept, slope: calShipped.slope, mean_pred: calShipped.mean_pred, observed: calShipped.observed },
+    comparator: { brier: calComparator.brier, bss: calComparator.bss, intercept: calComparator.intercept, slope: calComparator.slope, mean_pred: calComparator.mean_pred, observed: calComparator.observed },
+    note: 'Baseline = climatology (constant WF-test base rate) on the identical rows; BSS = 1 − Brier/baseline. The pre-2024 train base rate is printed alongside: against that stale climatology the shipped BSS would read far higher, but that prices the train/test regime shift as skill, so it is not the headline. Intercept/slope from logit(y) ~ a + b·logit(p) fitted on these held-out rows as a descriptive diagnostic (0/1 = perfect); never fed back into the shipped scores, whose calibration is the pre-2024-OOF Platt.',
+  };
+
+  // Per-cohort family gain: shipped vs the ledger-7 comparator (v13) on the same
+  // held-out rows the cohort table uses (pre-2024 OOF, 2024+ WF), paired bootstrap.
+  const combinedScoreMap = (t: EnsembleTrial): Map<number, number> => {
+    const m = new Map<number, number>();
+    for (const [i, s] of t.oofScores) m.set(t.globalIdx[i]!, s);
+    t.wfTest.forEach((idx, k) => m.set(t.globalIdx[idx]!, t.wfScores[k]!));
+    return m;
+  };
+  const cohortFamily: CohortFamilyRow[] = (() => {
+    const sMap = combinedScoreMap(shippedTrial);
+    const bMap = combinedScoreMap(gate8Base);
+    const rows = [...sMap.keys()].filter((g) => bMap.has(g) && protocols[g]!.listed_at !== null).sort((a, b) => a - b);
+    const cohort = (k: number): string => cohortOf(protocols[rows[k]!]!.listed_at!);
+    const delta = pairedDelta(rows.map((g) => bMap.get(g)!), rows.map((g) => sMap.get(g)!), rows.map((g) => y[g]!), cohort, cohort, 97551, 2000);
+    const dByCohort = new Map(delta.cohorts.map((c) => [c.cohort, c]));
+    return oddsCohorts.map((c) => {
+      const cRows = rows.filter((g) => cohortOf(protocols[g]!.listed_at!) === c.cohort);
+      const bScores = cRows.map((g) => bMap.get(g)!);
+      const bLabels = cRows.map((g) => y[g]!);
+      const bPos = bLabels.filter((v) => v === 1).length;
+      const d = dByCohort.get(c.cohort);
+      return {
+        cohort: c.cohort, n: c.n, pos: c.pos, neg: c.n - c.pos,
+        auc: c.auc, brier: c.brier,
+        base_auc: bPos > 0 && bPos < bLabels.length ? r3(auc(bScores, bLabels)) : null,
+        base_brier: r3(brier(bScores, bLabels)),
+        d_auc: d?.d_auc ?? null, d_lo: d?.lo ?? null, d_hi: d?.hi ?? null,
+        incomplete: c.incomplete,
+      };
+    });
+  })();
+
   const chainPeers = chainPeerRates(protocols);
 
   // structural odds haircut from the snapshot's own category peer rates
@@ -2758,6 +3101,28 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
       else counts.skip_n++;
     });
     return { propensity_factor: factor, ...counts };
+  });
+
+  // allocation scenarios: the 10% airdrop allocation is a scenario assumption, not a
+  // measured quantity (no launch in the snapshot reports its farmer allocation), so
+  // verdict counts are re-priced at 5% / 10% / 15% through the same farmEconomics
+  // path and printed beside the base case. Everything else (score, propensity gate,
+  // sharing, dilution, gas, carry, wage bar) is held at base.
+  const farmAllocation = [0.05, 0.1, 0.15].map((allocation) => {
+    const counts = { farm_n: 0, marginal_n: 0, wait_n: 0, skip_n: 0 };
+    finalScored.forEach((s) => {
+      const v = verdictFor(farmEconomics(s.p, Math.max(1, Math.round(s.launch * s.p12)), s.p12, allocation), s.p12, farmWageBar);
+      if (v === 'FARM') counts.farm_n++;
+      else if (v === 'MARGINAL') counts.marginal_n++;
+      else if (v === 'WAIT') counts.wait_n++;
+      else counts.skip_n++;
+    });
+    return {
+      allocation, ...counts,
+      note: allocation === AIRDROP_ALLOCATION
+        ? 'base case — 10% is a scenario assumption, not a measured allocation'
+        : allocation < AIRDROP_ALLOCATION ? 'half the base allocation' : '1.5x the base allocation',
+    };
   });
 
   // cap Top-10 stability: board Top-10 under each cap variant (full-fit launches x shipped
@@ -3145,6 +3510,16 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
       { label: 'cohort diagnostics cover the shipped scoring rows', ok: oddsCohorts.reduce((s, c) => s + c.n, 0) === shippedTrial.globalIdx.filter((i) => protocols[i]!.listed_at !== null).length },
       { label: 'cohort scores are finite or single-class', ok: oddsCohorts.every((c) => Number.isFinite(c.brier) && (c.auc === null || Number.isFinite(c.auc))) },
       { label: 'action labels match verdicts and nets', ok: board.every((r) => r.model.action === actionLabelFor(r.model.verdict, r.model.farm_net_usd)) && rows.every((r) => r.action === actionLabelFor(r.verdict, r.farm.net)) },
+      { label: 'universe audit steps sum to the snapshot', ok: universeAudit.rows[0]!.n === protocols.length && universeAudit.rows[1]!.n + universeAudit.rows[2]!.n === protocols.length && universeAudit.rows[3]!.n + universeAudit.rows[4]!.n === universeAudit.rows[1]!.n && universeAudit.rows.every((r) => r.pos + r.neg === r.n) },
+      { label: 'universe audit exclusion split sums to the excluded rows', ok: universeAudit.excluded_breakdown.reduce((s, r) => s + r.n, 0) === universeAudit.rows[4]!.n && universeAudit.excluded_breakdown.reduce((s, r) => s + r.pos, 0) === universeAudit.rows[4]!.pos },
+      { label: 'universe audit WF split covers the universe', ok: universeAudit.wf_split.train_n + universeAudit.wf_split.test_n === universeAudit.rows[3]!.n && universeAudit.wf_split.train_pos + universeAudit.wf_split.test_pos === universeAudit.rows[3]!.pos },
+      { label: 'universe asymmetry counts sit inside the universe positives', ok: universeAudit.asymmetry.token_would_fail_pretoken_gate >= Math.max(universeAudit.asymmetry.token_below_floor, universeAudit.asymmetry.token_versioned) && universeAudit.asymmetry.token_would_fail_pretoken_gate <= universeAudit.rows[3]!.pos && universeAudit.asymmetry.pretoken_excluded_gate <= universeAudit.rows[4]!.neg },
+      { label: 'family ablation intervals are ordered and finite', ok: familyAblation.every((r) => [r.d_auc, r.lo, r.hi, r.d_brier, r.b_lo, r.b_hi].every((v) => Number.isFinite(v)) && r.lo <= r.hi && r.b_lo <= r.b_hi) },
+      { label: 'strict as-of recompute carries finite scores', ok: [familyAsof.strict_wf_auc, familyAsof.strict_wf_brier, familyAsof.count_only_wf_auc, familyAsof.count_only_cv_auc].every((v) => Number.isFinite(v)) && (familyAsof.gain_retained_auc === null || Number.isFinite(familyAsof.gain_retained_auc)) },
+      { label: 'WF calibration reads are finite and bounded', ok: wfCalibration.n === shippedTrial.wfTest.length && wfCalibration.baseline_brier > 0 && wfCalibration.train_climatology_brier > 0 && Number.isFinite(wfCalibration.shipped_bss_vs_train_climatology) && [wfCalibration.shipped, wfCalibration.comparator].every((c) => [c.brier, c.bss, c.intercept, c.slope].every((v) => Number.isFinite(v)) && c.bss <= 1) },
+      { label: 'cohort family gain covers 2023-2026', ok: ['2023', '2024', '2025', '2026'].every((c) => cohortFamily.some((r) => r.cohort === c)) && cohortFamily.every((r) => Number.isFinite(r.base_brier) && (r.d_auc === null || Number.isFinite(r.d_auc))) },
+      { label: 'farm allocation scenarios sum to the board', ok: farmAllocation.every((s) => s.farm_n + s.marginal_n + s.wait_n + s.skip_n === board.length) && farmAllocation.some((s) => s.allocation === AIRDROP_ALLOCATION && s.farm_n === farmSensitivity.find((f) => f.propensity_factor === 1)!.farm_n) },
+      { label: 'symmetric gate scores are finite on a nonempty mask', ok: symmetricGate.n > 0 && symmetricGate.pos > 0 && symmetricGate.neg > 0 && [symmetricGate.shipped_wf_auc, symmetricGate.base_wf_auc, symmetricGate.shipped_cv_auc, symmetricGate.base_cv_auc].every((v) => Number.isFinite(v)) },
     ];
     const failed = checks.filter((c) => !c.ok);
     if (failed.length > 0) throw new SnapshotError(`runtime self-checks failed: ${failed.map((c) => c.label).join('; ')}`);
@@ -3253,6 +3628,13 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
       wf_auc: r3(ledger7Trial.wf_auc), wf_brier: r3(ledger7Trial.wf_brier),
       cv_auc: r3(ledger7Trial.cv_auc), cv_brier: r3(ledger7Trial.cv_brier),
     },
+    universe_audit: universeAudit,
+    family_asof: familyAsof,
+    family_ablation: familyAblation,
+    wf_calibration: wfCalibration,
+    cohort_family: cohortFamily,
+    farm_allocation: farmAllocation,
+    symmetric_gate: symmetricGate,
     recompute: (() => {
       const ok = board.filter((r) => Math.abs(r.implied_value_usd - r.model.launch_value_usd * r.model.token_odds_12m) <= Math.max(2, 0.0005 * r.implied_value_usd)).length;
       return {
@@ -3263,7 +3645,7 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
     })(),
     farm_frame: {
       capital_usd: FARM_CAPITAL_USD, hold_days: FARM_HOLD_DAYS, carry_rate: CARRY_RATE,
-      note: 'standard deployment: $7,500 locked for 12 weeks; gas from the chain table (18 transactions), T-bill carry at the stated 5%/yr assumption, expected airdrop = score x 10% airdrop allocation x pro-rata share among farmers holding 10% of TVL (share capped at 0.1%), halved for dilution and eligibility risk; active hours 2h setup + 0.25h per week',
+      note: 'standard deployment: $7,500 locked for 12 weeks; gas from the chain table (18 transactions), T-bill carry at the stated 5%/yr assumption, expected airdrop = score x 10% airdrop allocation (a scenario assumption — no launch in the snapshot reports its farmer allocation; 5%/15% scenarios print beside the base case) x pro-rata share among farmers holding 10% of TVL (share capped at 0.1%), halved for dilution and eligibility risk; active hours 2h setup + 0.25h per week',
     },
     delta_auc: deltaAuc,
     rank_stability: rankStability,

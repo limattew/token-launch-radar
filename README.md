@@ -4,12 +4,12 @@
 [![rank](https://make.fun/badge/token-radar-01/limattew/token-launch-radar/rank.svg)](https://make.fun/bounty/token-radar-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 [![reward](https://make.fun/badge/token-radar-01/limattew/token-launch-radar/reward.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 
-**DATA INTEGRITY** · model ledger-8 · snapshot 2026-11-14 · validation 49/49 runtime
+**DATA INTEGRITY** · model ledger-8 · snapshot 2026-11-14 · validation 59/59 runtime
 self-checks (lanes, watchlist, sort, farm steps, bounds, wage bar, value/odds gates, cap
 rejection + P80 reference flags, peer same-sample coverage, MARGINAL wage-gap paths, farm
 sensitivity, placebo rejection, range coverage, rank frequencies/stability, NEVER FARM
 ordering + traceability, composition, cohort/delta intervals, ablation coverage, terms
-tables, action labels, universe trials, formula recompute, farm frame) ·
+tables, action labels, universe trials, formula recompute, farm frame, universe audit steps sum/exclusion split sums/WF split covers universe, universe asymmetry counts inside positives, family ablation intervals ordered/finite, strict as-of recompute finite, WF calibration finite/bounded, cohort family gain 2023-2026, farm allocation scenarios sum to board, symmetric gate finite on nonempty mask) ·
 dataset/build sha256 computed at runtime, re-verified through a JSON round-trip, and printed
 on the dashboard cover and in board.json notes.
 
@@ -39,7 +39,7 @@ eligibility rules · walk-forward value miss ×1.959 (naive ×4.895) · odds on 
 scoring universe: CV AUC 0.831 / Brier 0.180, WF AUC 0.698 / Brier 0.231 · range honesty CV
 47.1%/79.0% near nominal 50%/80%, WF 56.3%/72.9% weaker · Terms Survived value 5/8 · odds
 5/17 · 22 FARM at a $50/h net wage bar ($7,500 / 12 weeks) · formula recompute 186/186 ·
-Watchlist 40/40 · 49/49 checks.**
+Watchlist 40/40 · 59/59 checks.**
 
 ## Case study — Bittensor dTAO, ranked #1
 
@@ -203,7 +203,7 @@ mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts --input <snapshot.json>
 
 Writes `out/board.json`, `out/data.js`, copies `dashboard/` and `screenshots/`, and writes
 `out/dossier.json` with the vendored make.fun library. Open `out/dashboard/index.html` in a
-browser; it needs no network. Runtime self-checks (49/49) must pass before any board is
+browser; it needs no network. Runtime self-checks (59/59) must pass before any board is
 written; two runs over the same snapshot produce byte-identical board/data/dossier text.
 
 ## Layout

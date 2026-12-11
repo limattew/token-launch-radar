@@ -7,7 +7,7 @@ sealed DefiLlama snapshot (758 protocols, 2026-11-14) and ranks every plausible 
 by **expected launch value**: what its token would be worth if it launched, times the odds it
 launches within 12 months.
 
-## The model (ledger-2)
+## The model (ledger-3)
 
 Everything is fitted at runtime from the snapshot alone — Node standard library only, seeded and
 deterministic, no network.
@@ -24,10 +24,18 @@ deterministic, no network.
   against v1's 0.739 / 0.207 and 0.615 / 0.276. Lifetime probability → 12-month odds by constant
   hazard, then a structural haircut from the snapshot's own category peer rates (Risk Curators,
   12.8% token rate over 39 protocols, get odds ×0.5; the Bitcoin-only check does not trigger at
-  22.2%).
+  22.2%). Censoring robustness: refitting CV without the 53 protocols listed under 90 days ago
+  (too young to have launched; 113 undated rows kept) gives AUC 0.731 / Brier 0.208.
 - **Ranking.** Expected value = launch value × 12-month odds. 200 bootstrap refits give each row a
-  value band and a rank band. The dashboard's What-if panel re-ranks live under different airdrop
-  allocation, FDV haircut and hurdle assumptions.
+  value band and a rank band. Beside EV the board prints a conservative EV (p10 launch value ×
+  odds) and an EV after time discount (median wait under the constant hazard, 3–60 months,
+  discounted at 12%/yr); leader overlap is badged in two tiers — Tier 1 for the 14 rows
+  (including #1) whose tighter p25–p75 EV interval overlaps the leader's, and Tier 2 for 30 more
+  rows that overlap only on the wider p10–p90 interval. Each row also carries the leave-one-out
+  token rate among protocols sharing its primary chain; the 40 rows with fewer than 5 chain peers
+  get their value band widened ×1.5 in log space and labeled thin chain evidence. The dashboard's
+  What-if panel re-ranks live under different airdrop allocation, FDV haircut and hurdle
+  assumptions, conservative and discounted EV included.
 - **Accounting.** All 758 protocols sit in exactly one lane: 186 ranked, 416 live-token, 156 set
   aside (50 structural wrapped/bridged products, 42 CEX, 11 versioned pools, 53 below the $10M
   ranking floor). Wrapped and bridged products of tokens that already trade are never ranked.

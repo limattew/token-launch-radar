@@ -55,6 +55,8 @@
       : net > 0 ? 'MARGINAL' : falling ? 'WAIT' : 'SKIP';
     return {
       base: r, slug: r.slug, ev: ev, launch: Math.round(r.launch_value_usd * scenario.fdv),
+      conservative: Math.round(r.conservative_ev_usd * scenario.fdv),
+      discounted: Math.round(ev * r.discount_factor),
       expected: expected, costs: costs, net: net, per_hour: perHour, verdict: verdict, srank: 0
     };
   }
@@ -97,6 +99,8 @@
     });
     var keyFn = {
       ev: function (d) { return d.ev; },
+      conservative: function (d) { return d.conservative; },
+      discounted: function (d) { return d.discounted; },
       tvl: function (d) { return d.base.tvl_usd; },
       odds: function (d) { return d.base.odds12; },
       launch: function (d) { return d.launch; }
@@ -116,12 +120,15 @@
         '<td><input type="checkbox" class="cmp" data-slug="' + esc(r.slug) + '"' + (cmp ? ' checked' : '') + ' aria-label="Compare ' + esc(r.name) + '"></td>' +
         '<td class="num">' + d.srank + '</td>' +
         '<td><span class="pname">' + esc(r.name) + '</span>' + (r.watchlist ? '<span class="watch">watchlist</span>' : '') +
+        tierBadge(r) +
         '<span class="psub">' + esc(r.chains.slice(0, 3).join(', ')) + (r.age_days != null ? ' · ' + r.age_days + 'd old' : '') + '</span></td>' +
         '<td>' + esc(r.category || '—') + '</td>' +
         '<td class="num">' + usd(r.tvl_usd) + '</td>' +
         '<td class="num">' + usd(d.launch) + '</td>' +
         '<td class="num">' + pct(r.odds12, 0) + '</td>' +
         '<td class="num"><b>' + usd(d.ev) + '</b></td>' +
+        '<td class="num">' + usd(d.conservative) + '</td>' +
+        '<td class="num">' + usd(d.discounted) + '</td>' +
         '<td><span class="chip ' + d.verdict + '">' + d.verdict + '</span></td>' +
         '<td class="num band">' + r.rank_p10 + '–' + r.rank_p90 + '</td>' +
         '<td class="num">' + chg(r.change_7d) + '</td></tr>';
@@ -129,6 +136,29 @@
   }
 
   function kv(k, v) { return '<div class="kv"><span>' + k + '</span><b>' + v + '</b></div>'; }
+
+  function tierBadge(r) {
+    if (r.tier === 1) return '<span class="tier tier1" title="Tighter p25–p75 EV interval overlaps the leader’s — statistically tied even on the tighter band">Tier 1</span>';
+    if (r.tier === 2) return '<span class="tier tier2" title="Wider p10–p90 EV interval overlaps the leader’s, but the tighter p25–p75 interval does not">Tier 2</span>';
+    return '';
+  }
+
+  function tierDetail(r) {
+    var leader = D.rows[0];
+    var tight = usd(r.value_p25 * r.odds12) + ' – ' + usd(r.value_p75 * r.odds12);
+    var leaderTight = usd(leader.value_p25 * leader.odds12) + ' – ' + usd(leader.value_p75 * leader.odds12);
+    var wide = usd(r.value_p10 * r.odds12) + ' – ' + usd(r.value_p90 * r.odds12);
+    if (r.tier === 1 && r.rank === 1) {
+      return '<p class="small"><b>Tier 1</b> — this is the base-model leader. Tier 1 rows overlap its tighter p25–p75 EV interval (' + leaderTight + '); Tier 2 rows overlap only the wider p10–p90 interval.</p>';
+    }
+    if (r.tier === 1) {
+      return '<p class="small"><b>Tier 1</b> — statistically tied with the leader even on the tighter p25–p75 band: this row’s interquartile EV interval (' + tight + ') overlaps #1’s (' + leaderTight + '), so the gap is inside the model’s tighter uncertainty range.</p>';
+    }
+    if (r.tier === 2) {
+      return '<p class="small"><b>Tier 2</b> — this row’s wider EV interval (' + wide + ', p10–p90 × odds) overlaps #1’s, but its tighter p25–p75 interval (' + tight + ') does not: a possible neighbour, not a statistical tie on the tighter band.</p>';
+    }
+    return '';
+  }
 
   function renderDetail(d) {
     var r = d.base;
@@ -166,14 +196,21 @@
       kv('Smearing correction (in curve)', '×' + r.smearing.toFixed(2)) +
       kv('Launch value if it launches', usdFull(d.launch)) +
       kv('Launch value band (p10–p90, base model)', usd(r.value_p10) + ' – ' + usd(r.value_p90)) +
+      kv('Launch value interquartile band (p25–p75)', usd(r.value_p25) + ' – ' + usd(r.value_p75)) +
+      (r.chain_thin ? '<p class="small">Thin chain evidence — band widened ×1.5: fewer than 5 snapshot peers share this protocol’s primary chain, so the bootstrap band is stretched in log space before use.</p>' : '') +
+      kv('Conservative EV (p10 launch value × odds)', usdFull(d.conservative)) +
       kv('Rank band (bootstrap, base model)', r.rank_p10 + ' – ' + r.rank_p90) +
+      tierDetail(r) +
       '</div>' +
       '<div class="d-card"><h3>Launch odds</h3>' +
       kv('Lifetime token probability', pct(r.odds_life)) +
       kv('Category peer token rate', r.category_rate == null ? 'n/a' : pct(r.category_rate)) +
+      kv('Chain peers (primary chain, leave-one-out)', r.chain_peer_rate == null ? 'n/a (n=' + r.chain_peer_n + ')' : pct(r.chain_peer_rate) + ' record a token (n=' + r.chain_peer_n + ')') +
       kv('Structural haircut', r.structural_multiplier < 1 ? '×' + r.structural_multiplier : 'none') +
       kv('12-month launch odds (after haircut)', pct(r.odds12)) +
       kv('Expected value (launch × odds)', usdFull(d.ev)) +
+      kv('Median wait to launch (constant hazard)', r.wait_months.toFixed(1) + ' months') +
+      kv('EV after time discount (12%/yr)', usdFull(d.discounted) + ' (×' + r.discount_factor.toFixed(3) + ')') +
       (r.structural_reason !== 'none' ? '<p class="small">' + esc(r.structural_reason) + '.</p>' : '') +
       '<p class="small">Strongest drivers (logit push, + raises odds):</p>' + drivers +
       '</div>' +
@@ -205,6 +242,8 @@
       ['Launch value', function (d) { return usd(d.launch); }],
       ['Odds 12m', function (d) { return pct(d.base.odds12, 0); }],
       ['Expected value', function (d) { return usd(d.ev); }],
+      ['Conservative EV (p10)', function (d) { return usd(d.conservative); }],
+      ['EV after time discount', function (d) { return usd(d.discounted); }],
       ['Verdict', function (d) { return d.verdict; }],
       ['Farm net', function (d) { return usdFull(d.net); }],
       ['Net / hour', function (d) { return usdFull(d.per_hour); }]
@@ -253,12 +292,14 @@
   $('cmp-clear').addEventListener('click', function () { state.compare = []; renderCompare(); renderBoard(); });
   $('btn-csv').addEventListener('click', function () {
     var rows = filtered();
-    var head = 'rank,slug,name,category,chains,tvl_usd,change_7d,launch_value_usd,odds_12m,implied_value_usd,value_p10,value_p90,rank_p10,rank_p90,verdict,farm_net_usd,farm_net_per_hour,structural_multiplier,category_token_rate';
+    var head = 'rank,slug,name,category,chains,tvl_usd,change_7d,launch_value_usd,odds_12m,implied_value_usd,conservative_ev_usd,discounted_ev_usd,wait_months,tier,chain_peer_rate,chain_peer_n,chain_thin,value_p10,value_p25,value_p75,value_p90,rank_p10,rank_p90,verdict,farm_net_usd,farm_net_per_hour,structural_multiplier,category_token_rate';
     var lines = rows.map(function (d) {
       var r = d.base;
       return [d.srank, r.slug, '"' + r.name.replace(/"/g, '""') + '"', '"' + (r.category || '') + '"', '"' + r.chains.join(';') + '"',
         r.tvl_usd, r.change_7d == null ? '' : r.change_7d, d.launch, r.odds12, d.ev,
-        r.value_p10, r.value_p90, r.rank_p10, r.rank_p90, d.verdict, d.net.toFixed(2), d.per_hour.toFixed(2),
+        d.conservative, d.discounted, r.wait_months, r.tier,
+        r.chain_peer_rate == null ? '' : r.chain_peer_rate, r.chain_peer_n, r.chain_thin ? 1 : 0,
+        r.value_p10, r.value_p25, r.value_p75, r.value_p90, r.rank_p10, r.rank_p90, d.verdict, d.net.toFixed(2), d.per_hour.toFixed(2),
         r.structural_multiplier, r.category_rate == null ? '' : r.category_rate].join(',');
     });
     var blob = new Blob([head + '\n' + lines.join('\n') + '\n'], { type: 'text/csv' });

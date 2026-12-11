@@ -20,7 +20,15 @@
 //           the rate shown per row. A Bitcoin-only chain check is computed and disclosed the same
 //           way; it applies only if Bitcoin-only peers record tokens under 10% of the time.
 //   Rank:   implied_value_usd = launch value x 12-month odds. Uncertainty: 200 seeded bootstrap
-//           refits of the value model give each row a value band and a rank band.
+//           refits of the value model give each row a value band and a rank band. ledger-3 adds
+//           three honesty layers on top of the same ranking: a conservative EV (p10 launch value
+//           x odds) with two leader-overlap tiers (Tier 1 on the tighter p25-p75 EV interval,
+//           Tier 2 on the wider p10-p90 interval only), a
+//           time-discounted EV (median wait under the constant hazard, discounted at 12%/yr),
+//           and a leave-one-out primary-chain peer token rate per row — chains with fewer than
+//           5 peers get their value band widened x1.5 in log space. The odds evidence also
+//           carries a censoring robustness row: CV refit without protocols listed under 90 days
+//           ago, which are too young to have launched yet.
 //
 // Farm plans are costed from each protocol's own fields: chain gas, capital tiered by expected
 // value and capped at 0.05% of TVL, a 12%/yr crypto-native hurdle (stablecoin lending yield plus
@@ -49,7 +57,7 @@ export interface Snapshot {
   watchlist: string[];
 }
 
-export const MODEL_VERSION = 'ledger-2';
+export const MODEL_VERSION = 'ledger-3';
 export const LIVE_ROWS = 24;
 export const BOARD_CAP = 260;
 export const RANK_FLOOR_USD = 10_000_000;
@@ -88,9 +96,19 @@ export interface BoardRow {
     structural_multiplier: number;
     structural_reason: string;
     value_p10_usd: number;
+    value_p25_usd: number;
+    value_p75_usd: number;
     value_p90_usd: number;
     rank_p10: number;
     rank_p90: number;
+    conservative_ev_usd: number;
+    tier: 0 | 1 | 2;
+    chain_peer_rate: number | null;
+    chain_peer_n: number;
+    chain_thin: boolean;
+    wait_months: number;
+    discount_factor: number;
+    discounted_ev_usd: number;
     verdict: string;
     farm_capital_usd: number;
     farm_expected_usd: number;
@@ -110,7 +128,11 @@ export interface RadarRow {
   implied_value_usd: number; launch_value_usd: number; odds12: number; odds_life: number;
   structural_multiplier: number; structural_reason: string; category_rate: number | null;
   bitcoin_only: boolean;
-  value_p10: number; value_p90: number; rank_p10: number; rank_p90: number;
+  chain_peer_rate: number | null; chain_peer_n: number; chain_thin: boolean;
+  value_p10: number; value_p25: number; value_p75: number; value_p90: number;
+  rank_p10: number; rank_p90: number;
+  conservative_ev_usd: number; tier: 0 | 1 | 2;
+  wait_months: number; discount_factor: number; discounted_ev_usd: number;
   verdict: string; watchlist: boolean;
   size_value_usd: number; offset_mult: number; smearing: number;
   drivers: { label: string; push: number }[];
@@ -134,6 +156,8 @@ export interface Evidence {
   odds_cv_auc: number; odds_cv_brier: number; odds_wf_auc: number; odds_wf_brier: number;
   odds_base_rate: number;
   odds_v1: OddsScores; odds_v2: OddsScores; odds_chosen: string;
+  censoring: { removed_n: number; missing_age_n: number; kept_n: number; cv_auc: number; cv_brier: number };
+  tier1_n: number; tier2_n: number; chain_thin_n: number;
   haircuts: { category: string; n: number; rate: number; multiplier: number }[];
   bitcoin_check: { n: number; with_token: number; rate: number; applied: boolean };
   farm_net_bar: number; hurdle_rate: number;
@@ -594,6 +618,50 @@ function odds12(pLife: number, age: number | null): number {
   return Math.min(1 - Math.exp(-h), 0.95);
 }
 
+/**
+ * Median wait to launch under the same constant hazard that produced p12:
+ * wait = 12 * ln(0.5) / ln(1 - p12) months, capped to [3, 60]; p12 = 0 waits the cap.
+ * The discounted EV prices that wait at the 12%/yr hurdle: EV / 1.12^(wait/12).
+ */
+function waitMonths(p12: number): number {
+  if (p12 <= 0) return 60;
+  return clamp(12 * (Math.log(0.5) / Math.log(1 - Math.min(p12, 0.999))), 3, 60);
+}
+
+/**
+ * Leave-one-out token rate among snapshot protocols sharing a row's primary chain (first chain
+ * listed): rate over the other protocols on that chain, n = their count. Chains with fewer
+ * than 5 peers are thin evidence — the row's value band is widened x1.5 in log space and the
+ * row is labeled, because a rate (and a launch prior) built on a handful of peers is fragile.
+ */
+function chainPeerRates(protocols: SnapshotProtocol[]): Map<number, { rate: number | null; n: number }> {
+  const stats = new Map<string, { n: number; tok: number }>();
+  for (const p of protocols) {
+    const chain = p.chains[0];
+    if (chain === undefined) continue;
+    const s = stats.get(chain) ?? { n: 0, tok: 0 };
+    s.n++; if (hasToken(p)) s.tok++;
+    stats.set(chain, s);
+  }
+  const out = new Map<number, { rate: number | null; n: number }>();
+  protocols.forEach((p, i) => {
+    const chain = p.chains[0];
+    if (chain === undefined) { out.set(i, { rate: null, n: 0 }); return; }
+    const s = stats.get(chain)!;
+    const n = s.n - 1;
+    const tok = s.tok - (hasToken(p) ? 1 : 0);
+    out.set(i, { rate: n > 0 ? r3(tok / n) : null, n });
+  });
+  return out;
+}
+
+/** Widen one launch-value quantile x1.5 in log10 space around the point estimate. */
+function widenQuantile(launch: number, value: number): number {
+  const l = Math.log10(Math.max(launch, 1));
+  const q = Math.log10(Math.max(value, 1));
+  return Math.pow(10, l + 1.5 * (q - l));
+}
+
 // ---------- farm plans ----------
 
 export function stepText(step: FarmStep): string {
@@ -731,6 +799,22 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
   const X = oddsFeatures(protocols, snapshot.as_of, allIdx, chosenVersion, 'train');
   const oddsFit = fitOdds(X, y);
 
+  // censoring robustness: protocols listed under 90 days ago may simply not have launched yet,
+  // so their "no token" label is right-censored, not negative. Refit the chosen odds set's CV
+  // without them (rows with no listed_at stay, counted apart) and print both scores.
+  const censoring = (() => {
+    const ages = protocols.map((p) => ageDays(snapshot.as_of, p.listed_at));
+    const removed = ages.filter((a) => a !== null && a < 90).length;
+    const missing = ages.filter((a) => a === null).length;
+    const keptIdx = protocols.map((_, i) => i).filter((i) => ages[i] === null || ages[i]! >= 90);
+    const kept = keptIdx.map((i) => protocols[i]!);
+    const keptY = keptIdx.map((i) => y[i]!);
+    const scores = evalOdds(kept, snapshot.as_of, keptY, chosenVersion);
+    return { removed_n: removed, missing_age_n: missing, kept_n: kept.length, cv_auc: scores.cv_auc, cv_brier: scores.cv_brier };
+  })();
+
+  const chainPeers = chainPeerRates(protocols);
+
   // structural odds haircut from the snapshot's own category peer rates
   const hair = structuralHaircuts(protocols, baseRate);
   const structuralFor = (p: SnapshotProtocol): { multiplier: number; reason: string; category_rate: number | null; bitcoin_only: boolean } => {
@@ -806,8 +890,40 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
     finalScored.forEach((s, i) => { bootLaunch[i]!.push(launchValue(bf, s.p.tvl_usd, s.p.category)); });
   }
 
+  // ledger-3 honesty layers per row: chain peer evidence (thin chains widen every band
+  // quantile x1.5 in log space), conservative EV from the p10 launch value, two overlap tiers
+  // against the leader, and a time-discounted EV. Tier 1 uses the tighter interquartile EV
+  // interval [p25 x odds, p75 x odds]; Tier 2 keeps the wider [p10 x odds, p90 x odds] overlap
+  // for rows that do not clear the tighter test.
+  const bands = finalScored.map((s, i) => {
+    const cp = chainPeers.get(protocols.indexOf(s.p)) ?? { rate: null, n: 0 };
+    const thin = cp.n < 5;
+    const adjust = (value: number): number => thin ? widenQuantile(s.launch, value) : value;
+    const p10 = adjust(quantile(bootLaunch[i]!, 0.1));
+    const p25 = adjust(quantile(bootLaunch[i]!, 0.25));
+    const p75 = adjust(quantile(bootLaunch[i]!, 0.75));
+    const p90 = adjust(quantile(bootLaunch[i]!, 0.9));
+    const wait = waitMonths(s.p12);
+    const discount = Math.pow(1.12, -wait / 12);
+    return {
+      chain_rate: cp.rate, chain_n: cp.n, thin,
+      p10, p25, p75, p90,
+      conservative: Math.round(p10 * s.p12),
+      ev_lo: p10 * s.p12, ev_hi: p90 * s.p12,
+      ev_q1: p25 * s.p12, ev_q3: p75 * s.p12,
+      wait, discount, discounted: Math.round(s.ev * discount),
+    };
+  });
+  const leader = bands[0]!;
+  const overlaps = (lo: number, hi: number, leaderLo: number, leaderHi: number): boolean =>
+    lo <= leaderHi && hi >= leaderLo;
+  const tiers = bands.map((b): 0 | 1 | 2 =>
+    overlaps(b.ev_q1, b.ev_q3, leader.ev_q1, leader.ev_q3) ? 1
+      : overlaps(b.ev_lo, b.ev_hi, leader.ev_lo, leader.ev_hi) ? 2 : 0);
+
   const board: BoardRow[] = finalScored.map((s, i) => {
     const plan = plans[i]!;
+    const band = bands[i]!;
     return {
       rank: i + 1,
       slug: s.p.slug, name: s.p.name, category: s.p.category, chains: s.p.chains,
@@ -822,10 +938,20 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
         token_odds_lifetime: r4(s.pLife),
         structural_multiplier: s.structural.multiplier,
         structural_reason: s.structural.reason,
-        value_p10_usd: Math.round(quantile(bootLaunch[i]!, 0.1)),
-        value_p90_usd: Math.round(quantile(bootLaunch[i]!, 0.9)),
+        value_p10_usd: Math.round(band.p10),
+        value_p25_usd: Math.round(band.p25),
+        value_p75_usd: Math.round(band.p75),
+        value_p90_usd: Math.round(band.p90),
         rank_p10: Math.round(quantile(bootRank[i]!, 0.1)),
         rank_p90: Math.round(quantile(bootRank[i]!, 0.9)),
+        conservative_ev_usd: band.conservative,
+        tier: tiers[i]!,
+        chain_peer_rate: band.chain_rate,
+        chain_peer_n: band.chain_n,
+        chain_thin: band.thin,
+        wait_months: r2(band.wait),
+        discount_factor: r4(band.discount),
+        discounted_ev_usd: band.discounted,
         verdict: plan.verdict,
         farm_capital_usd: plan.capital,
         farm_expected_usd: plan.expected,
@@ -875,6 +1001,7 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
 
   const rows: RadarRow[] = finalScored.map((s, i) => {
     const plan = plans[i]!;
+    const band = bands[i]!;
     const sizeValue = Math.pow(10, fit.a + fit.b * Math.log10(Math.max(s.p.tvl_usd, 1))) * fit.smearing;
     return {
       rank: i + 1, slug: s.p.slug, name: s.p.name, category: s.p.category, chains: s.p.chains,
@@ -883,8 +1010,12 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
       odds12: r4(s.p12), odds_life: r4(s.pLife),
       structural_multiplier: s.structural.multiplier, structural_reason: s.structural.reason,
       category_rate: s.structural.category_rate, bitcoin_only: s.structural.bitcoin_only,
-      value_p10: Math.round(quantile(bootLaunch[i]!, 0.1)), value_p90: Math.round(quantile(bootLaunch[i]!, 0.9)),
+      chain_peer_rate: band.chain_rate, chain_peer_n: band.chain_n, chain_thin: band.thin,
+      value_p10: Math.round(band.p10), value_p25: Math.round(band.p25),
+      value_p75: Math.round(band.p75), value_p90: Math.round(band.p90),
       rank_p10: Math.round(quantile(bootRank[i]!, 0.1)), rank_p90: Math.round(quantile(bootRank[i]!, 0.9)),
+      conservative_ev_usd: band.conservative, tier: tiers[i]!,
+      wait_months: r2(band.wait), discount_factor: r4(band.discount), discounted_ev_usd: band.discounted,
       verdict: plan.verdict, watchlist: watch.has(s.p.slug),
       size_value_usd: Math.round(sizeValue),
       offset_mult: r3(Math.pow(10, fit.offsets.get(s.p.category ?? 'Uncategorized') ?? 0)),
@@ -909,6 +1040,10 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
     odds_wf_auc: chosenScores.wf_auc, odds_wf_brier: chosenScores.wf_brier,
     odds_base_rate: r3(baseRate),
     odds_v1: scoresV1, odds_v2: scoresV2, odds_chosen: chosenVersion === 2 ? 'v2' : 'v1',
+    censoring,
+    tier1_n: tiers.filter((t) => t === 1).length,
+    tier2_n: tiers.filter((t) => t === 2).length,
+    chain_thin_n: bands.filter((b) => b.thin).length,
     haircuts: [...hair.byCategory.entries()]
       .filter(([, v]) => v.multiplier < 1)
       .map(([category, v]) => ({ category, n: v.n, rate: v.rate, multiplier: v.multiplier }))

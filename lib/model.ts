@@ -4,28 +4,29 @@
 //
 // Two fitted models, every term kept only with held-out evidence printed beside it:
 //   Value:  log10(mcap) = size curve in log10(tvl) + category offset, Huber-IRLS on the 119
-//           live-token peers (mcap>0, tvl>0, not CEX). ledger-4 searches a 24-variant grid —
+//           live-token peers (mcap>0, tvl>0, not CEX). ledger-5 searches a 40-variant grid —
 //           curve shape (linear, piecewise at the median logTVL, quadratic, category slopes
 //           shrunk to the global slope) x Huber k {1.345, 2.0} x offset shrinkage n/(n+d),
-//           d in {8, 4, 16} — scored by 5-fold CV and a walk-forward split (train listed
-//           before 2024, test from 2024) as a blind miss (10^median |log10 error|). The
-//           variant with the lowest walk-forward miss ships only if it beats the ledger-3
-//           linear base; every variant's scores are printed. Launch value uses a winsorized
-//           Duan smearing correction. Ablations (no offsets, slope forced to 1) and a
-//           shuffled-mcap placebo run on the shipped variant.
-//   Odds:   L2 logistic regression for "records a token" over all 758 protocols. Three feature
-//           sets x lambda {0.3, 1, 3, 10} are compared held-out: v1 (size, age, 7-day TVL
-//           change, leave-one-out category token rate, chain count, Ethereum flag), v2 (v1
-//           plus a non-monotonic age window, an old-age flag, TVL velocity, a change-by-size
-//           interaction, and — for walk-forward evaluation — a time-consistent
-//           expanding-window category rate), and v3 (v2 plus size x age-window, change x
-//           age-window, |change|, a multi-chain flag, category-rate x size, velocity squared
-//           and Ethereum x size). Each combo also gets a Platt calibration fitted only on
-//           5-fold out-of-fold predictions inside the pre-2024 training window; the
-//           calibration ships only where it improves the walk-forward Brier. A combo ships
-//           only if it beats the ledger-3 v2/lambda-1 walk-forward AUC and Brier; all twelve
-//           combos' scores are printed. The lifetime probability becomes a 12-month launch
-//           odds through a constant-hazard conversion, then a data-driven structural haircut:
+//           d in {8, 12, 16, 24, 32} — scored by 5-fold CV and a walk-forward split (train
+//           listed before 2024, test from 2024) as a blind miss (10^median |log10 error|).
+//           The d micro-grid {12, 16, 24, 32} around ledger-4's shipped d=16 is printed on
+//           its own. The variant with the lowest walk-forward miss ships only if it beats the
+//           ledger-3 linear base; every variant's scores are printed. Launch value uses a
+//           winsorized Duan smearing correction. Ablations (no offsets, slope forced to 1)
+//           and a shuffled-mcap placebo run on the shipped variant.
+//   Odds:   the weak spot, so ledger-5 attacks it four ways, every trial printed and only a
+//           trial beating BOTH the ledger-4 v2/lambda-1 walk-forward AUC and Brier shipping:
+//           (1) logistic feature sets v1-v6 x lambda {0.3, 1, 3, 10} — v4 adds TVL percentile
+//           within category and category TVL share to v2, v5 adds a 15-nearest-neighbour
+//           token rate, v6 adds all three; (2) a discrete-time hazard model over six age
+//           bands with band-exposure censoring; (3) ensembles averaging the v2 logistic
+//           probability with the hazard probability at weights {0.5/0.5, 0.7/0.3}. Logistic
+//           combos also get a Platt calibration fitted only on 5-fold out-of-fold
+//           predictions inside the pre-2024 training window; the calibration ships only
+//           where it improves the walk-forward Brier. The lifetime probability becomes a
+//           12-month launch odds through a constant-hazard conversion (the hazard model
+//           prices its own next-four-bands odds directly), then a data-driven structural
+//           haircut:
 //           categories whose peer token rate is far below the base rate (service categories
 //           that rarely launch) get their odds multiplied down, with the rate shown per row.
 //           A Bitcoin-only chain check is computed and disclosed the same way; it applies
@@ -68,7 +69,7 @@ export interface Snapshot {
   watchlist: string[];
 }
 
-export const MODEL_VERSION = 'ledger-4';
+export const MODEL_VERSION = 'ledger-5';
 export const LIVE_ROWS = 24;
 export const BOARD_CAP = 260;
 export const RANK_FLOOR_USD = 10_000_000;
@@ -165,11 +166,20 @@ export interface OddsVariantScore {
   platt_a: number; platt_b: number; platt_kept: boolean; kept: boolean;
 }
 
+export interface OddsTrialScore {
+  id: string; label: string;
+  cv_auc: number; cv_brier: number; wf_auc: number; wf_brier: number;
+  kept: boolean; note: string;
+}
+
+export interface ValueDGridScore { d: number; wf_miss: number; cv_miss: number; kept: boolean }
+
 export interface Evidence {
   peer_n: number;
   value_a: number; value_b: number; smearing: number;
   value_formula: string; value_chosen: string;
   value_variants: ValueVariantScore[];
+  value_d_grid: ValueDGridScore[];
   cv_miss: number; cv_baseline_miss: number;
   wf_miss: number; wf_baseline_miss: number; wf_train_n: number; wf_test_n: number;
   ablation_no_offset_miss: number; ablation_b1_miss: number; placebo_miss: number;
@@ -179,6 +189,8 @@ export interface Evidence {
   odds_lambda: number;
   odds_platt: { a: number; b: number; kept: boolean; fitted_n: number; wf_brier_raw: number; wf_brier_calibrated: number };
   odds_variants: OddsVariantScore[];
+  odds_trials: OddsTrialScore[];
+  odds_gate: { wf_auc: number; wf_brier: number };
   self_checks: { passed: number; total: number; labels: string[] };
   censoring: { removed_n: number; missing_age_n: number; kept_n: number; cv_auc: number; cv_brier: number };
   tier1_n: number; tier2_n: number; chain_thin_n: number;
@@ -526,10 +538,12 @@ function wfValue(peers: Peer[], opts: ValueOptions): { miss: number; baselineMis
 interface ValueVariant { id: string; label: string; opts: ValueOptions }
 
 /**
- * The ledger-4 value grid: 4 curve shapes x 2 Huber tuning constants x 3 offset-shrinkage
- * denominators = 24 variants, ledger-3's linear/k=1.345/n/(n+8) first. Every variant is
- * scored on the same CV folds and the same walk-forward split; the shipped variant is the
- * lowest walk-forward miss, and only if it beats the ledger-3 base.
+ * The ledger-5 value grid: 4 curve shapes x 2 Huber tuning constants x 5 offset-shrinkage
+ * denominators = 40 variants, ledger-3's linear/k=1.345/n/(n+8) first. The denominators
+ * {12, 16, 24, 32} form the micro-grid around ledger-4's shipped d=16 (walk-forward
+ * x2.238); d=8 stays as the ledger-3 base every variant must beat. Every variant is scored
+ * on the same CV folds and the same walk-forward split; the shipped variant is the lowest
+ * walk-forward miss, and only if it beats the ledger-3 base.
  */
 function valueVariants(): ValueVariant[] {
   const shapes: { shape: ValueShape; label: string }[] = [
@@ -541,7 +555,7 @@ function valueVariants(): ValueVariant[] {
   const out: ValueVariant[] = [];
   for (const s of shapes) {
     for (const k of [1.345, 2.0]) {
-      for (const d of [8, 4, 16]) {
+      for (const d of [8, 12, 16, 24, 32]) {
         out.push({
           id: `${s.shape}-k${k}-d${d}`,
           label: `${s.label} · Huber k=${k} · offsets n/(n+${d})`,
@@ -558,7 +572,13 @@ function valueVariants(): ValueVariant[] {
 const ODDS_LABELS_V1 = ['log TVL', 'log age', 'age unknown', '7d TVL change', 'change unknown', 'category token rate', 'chain count', 'on Ethereum'];
 const ODDS_LABELS_V2 = [...ODDS_LABELS_V1, 'age window 180-730d', 'age over 3y', 'TVL velocity', 'change x size'];
 const ODDS_LABELS_V3 = [...ODDS_LABELS_V2, 'size x age window', 'change x age window', '|7d change|', 'multi-chain (3+)', 'category rate x size', 'velocity squared', 'Ethereum x size'];
-const ODDS_LABELS_BY_VERSION: Record<number, string[]> = { 1: ODDS_LABELS_V1, 2: ODDS_LABELS_V2, 3: ODDS_LABELS_V3 };
+const ODDS_LABELS_V4 = [...ODDS_LABELS_V2, 'TVL percentile in category', 'category TVL share'];
+const ODDS_LABELS_V5 = [...ODDS_LABELS_V2, '15-nearest-neighbour token rate'];
+const ODDS_LABELS_V6 = [...ODDS_LABELS_V2, 'TVL percentile in category', 'category TVL share', '15-nearest-neighbour token rate'];
+const ODDS_LABELS_BY_VERSION: Record<number, string[]> = {
+  1: ODDS_LABELS_V1, 2: ODDS_LABELS_V2, 3: ODDS_LABELS_V3,
+  4: ODDS_LABELS_V4, 5: ODDS_LABELS_V5, 6: ODDS_LABELS_V6,
+};
 
 /**
  * Raw (unstandardized) odds features, three versions.
@@ -570,6 +590,16 @@ const ODDS_LABELS_BY_VERSION: Record<number, string[]> = { 1: ODDS_LABELS_V1, 2:
  *     change x window), the absolute 7-day change (volatility either way), a multi-chain flag
  *     (3+ chains), category-rate x size, velocity squared, and Ethereum x size. All seven are
  *     built from fields already in v2 — no new snapshot inputs.
+ * v4: v2 plus two within-category size features — the protocol's TVL percentile among training
+ *     protocols in its category (is it the category's whale or a minnow?) and its share of the
+ *     category's training TVL. Both are computed against the training universe only, so a
+ *     held-out row is placed in a distribution it never labelled.
+ * v5: v2 plus a k-nearest-neighbour token rate: the token rate among the 15 nearest training
+ *     protocols in (logTVL, log-age, category one-hot) distance, leave-one-out for training
+ *     rows, shrunk toward the training base rate with 5 pseudo-observations. In expanding
+ *     mode the neighbour pool is restricted to protocols listed strictly before the row, so
+ *     walk-forward rows never neighbour the future.
+ * v6: v2 plus all three ledger-5 features.
  * The category token rate comes in two modes. 'train': from the training universe only
  * (leave-one-out for training rows, plain rate for held-out rows), so CV scores never see a test
  * row's label through its category. 'expanding': time-consistent — each row's rate counts only
@@ -577,7 +607,7 @@ const ODDS_LABELS_BY_VERSION: Record<number, string[]> = { 1: ODDS_LABELS_V1, 2:
  * sees earlier test rows' labels only as the snapshot records them; the walk-forward split is
  * where this mode is used). Rows with no listed_at get the training global rate.
  */
-function oddsFeatures(protocols: SnapshotProtocol[], asOf: string, trainIdx: Set<number>, version: 1 | 2 | 3, rateMode: 'train' | 'expanding'): number[][] {
+function oddsFeatures(protocols: SnapshotProtocol[], asOf: string, trainIdx: Set<number>, version: 1 | 2 | 3 | 4 | 5 | 6, rateMode: 'train' | 'expanding'): number[][] {
   const ages = protocols.map((p) => ageDays(asOf, p.listed_at));
   const knownAges = ages.filter((a): a is number => a !== null);
   const medAge = median(knownAges);
@@ -616,6 +646,56 @@ function oddsFeatures(protocols: SnapshotProtocol[], asOf: string, trainIdx: Set
       }
     }
   }
+  // ledger-5 features (v4-v6): within-category size placement and the kNN token rate, both
+  // computed against the training universe only (expanding mode restricts the neighbour pool
+  // to protocols listed strictly before the row, mirroring the expanding category rate)
+  const logTvls = protocols.map((p) => Math.log10(Math.max(p.tvl_usd, 1)));
+  const logAges = protocols.map((_, i) => Math.log10((ages[i] ?? medAge) + 30));
+  const catLogTvls = new Map<string, number[]>();
+  const catTvlSum = new Map<string, number>();
+  for (const i of trainIdx) {
+    const c = protocols[i]!.category ?? 'Uncategorized';
+    const arr = catLogTvls.get(c) ?? [];
+    arr.push(logTvls[i]!);
+    catLogTvls.set(c, arr);
+    catTvlSum.set(c, (catTvlSum.get(c) ?? 0) + protocols[i]!.tvl_usd);
+  }
+  const trainList = [...trainIdx];
+  const sdOf = (xs: number[]): number => {
+    const m = xs.reduce((s, v) => s + v, 0) / Math.max(xs.length, 1);
+    const v = xs.reduce((s, x) => s + (x - m) * (x - m), 0) / Math.max(xs.length, 1);
+    return Math.sqrt(v) > 1e-9 ? Math.sqrt(v) : 1;
+  };
+  const sdTvl = sdOf(trainList.map((i) => logTvls[i]!));
+  const sdAge = sdOf(trainList.map((i) => logAges[i]!));
+  const datedIdx = protocols.map((p, i) => i).filter((i) => protocols[i]!.listed_at !== null);
+  const extraFeatures = protocols.map((p, i) => {
+    const c = p.category ?? 'Uncategorized';
+    const peersInCat = (catLogTvls.get(c) ?? []).slice();
+    if (trainIdx.has(i)) {
+      const at = peersInCat.indexOf(logTvls[i]!);
+      if (at >= 0) peersInCat.splice(at, 1);
+    }
+    const pct = peersInCat.length > 0
+      ? peersInCat.filter((x) => x <= logTvls[i]!).length / peersInCat.length
+      : 0.5;
+    const share = clamp(p.tvl_usd / Math.max(catTvlSum.get(c) ?? p.tvl_usd, 1), 0, 1);
+    const pool = rateMode === 'expanding' && p.listed_at !== null
+      ? datedIdx.filter((j) => j !== i && protocols[j]!.listed_at! < p.listed_at!)
+      : trainList.filter((j) => j !== i);
+    const neighbours = pool
+      .map((j) => {
+        const dt = (logTvls[i]! - logTvls[j]!) / sdTvl;
+        const da = (logAges[i]! - logAges[j]!) / sdAge;
+        const dc = (protocols[j]!.category ?? 'Uncategorized') === c ? 0 : 2;
+        return { j, d: Math.sqrt(dt * dt + da * da + dc) };
+      })
+      .sort((a, b) => a.d - b.d || a.j - b.j)
+      .slice(0, 15);
+    const knnTok = neighbours.filter((q) => hasToken(protocols[q.j]!)).length;
+    const knn = neighbours.length > 0 ? (knnTok + 5 * globalRate) / (neighbours.length + 5) : globalRate;
+    return { pct, share, knn };
+  });
   return protocols.map((p, i) => {
     const age = ages[i]!;
     const c = p.category ?? 'Uncategorized';
@@ -649,6 +729,9 @@ function oddsFeatures(protocols: SnapshotProtocol[], asOf: string, trainIdx: Set
       change * logTvl,
     ];
     if (version === 2) return v2;
+    if (version === 4) return [...v2, extraFeatures[i]!.pct, extraFeatures[i]!.share];
+    if (version === 5) return [...v2, extraFeatures[i]!.knn];
+    if (version === 6) return [...v2, extraFeatures[i]!.pct, extraFeatures[i]!.share, extraFeatures[i]!.knn];
     return [
       ...v2,
       logTvl * window,
@@ -668,7 +751,7 @@ interface OddsRawEval {
 }
 
 /** Raw (uncalibrated) evaluation of one odds combo: 5-fold CV (train-mode rates) + walk-forward. */
-function evalOddsRaw(protocols: SnapshotProtocol[], asOf: string, y: number[], version: 1 | 2 | 3, lambda: number): OddsRawEval {
+function evalOddsRaw(protocols: SnapshotProtocol[], asOf: string, y: number[], version: 1 | 2 | 3 | 4 | 5 | 6, lambda: number): OddsRawEval {
   const allIdx = new Set(protocols.map((_, i) => i));
   const cvScores = new Array(protocols.length).fill(0) as number[];
   {
@@ -704,7 +787,7 @@ function evalOddsRaw(protocols: SnapshotProtocol[], asOf: string, y: number[], v
  * on the earliest time block alone are too weak to calibrate from, and the resulting slope
  * (~0.1) destroyed the walk-forward Brier instead of improving it.
  */
-function pre2024OofScores(protocols: SnapshotProtocol[], asOf: string, y: number[], version: 1 | 2 | 3, lambda: number): { scores: number[]; labels: number[] } {
+function pre2024OofScores(protocols: SnapshotProtocol[], asOf: string, y: number[], version: 1 | 2 | 3 | 4 | 5 | 6, lambda: number): { scores: number[]; labels: number[] } {
   const dated = protocols.map((p, i) => i)
     .filter((i) => protocols[i]!.listed_at !== null && protocols[i]!.listed_at! < WF_SPLIT);
   const rand = rng(4242);
@@ -771,7 +854,7 @@ function plattPredict(p: number, cal: { a: number; b: number }): number {
 }
 
 interface OddsVariantEval {
-  version: 1 | 2 | 3; lambda: number;
+  version: 1 | 2 | 3 | 4 | 5 | 6; lambda: number;
   cv_auc: number; cv_brier: number; wf_auc: number;
   wf_brier_raw: number; wf_brier_calibrated: number; wf_brier: number;
   platt: { a: number; b: number }; platt_kept: boolean; platt_n: number;
@@ -783,7 +866,7 @@ interface OddsVariantEval {
  * calibration counts only if it improves the walk-forward Brier (it cannot change AUC while
  * its slope is positive); otherwise the combo stands on its raw scores.
  */
-function evalOddsVariant(protocols: SnapshotProtocol[], asOf: string, y: number[], version: 1 | 2 | 3, lambda: number): OddsVariantEval {
+function evalOddsVariant(protocols: SnapshotProtocol[], asOf: string, y: number[], version: 1 | 2 | 3 | 4 | 5 | 6, lambda: number): OddsVariantEval {
   const raw = evalOddsRaw(protocols, asOf, y, version, lambda);
   const oof = pre2024OofScores(protocols, asOf, y, version, lambda);
   const platt = plattFit(oof.scores, oof.labels);
@@ -795,6 +878,112 @@ function evalOddsVariant(protocols: SnapshotProtocol[], asOf: string, y: number[
     wf_brier_raw: raw.wf_brier, wf_brier_calibrated: wfBrierCal,
     wf_brier: plattKept ? wfBrierCal : raw.wf_brier,
     platt, platt_kept: plattKept, platt_n: oof.scores.length,
+  };
+}
+
+// ---------- discrete-time hazard odds (ledger-5 trial) ----------
+
+/**
+ * Age bands in days since listed_at: [0,90) [90,180) [180,365) [365,730) [730,1095) [1095,inf).
+ * The hazard model expands every protocol into one row per band it has lived through by the
+ * snapshot date — band exposure is how censoring enters: a protocol listed 100 days ago with
+ * no token contributes two zero rows (it survived two bands tokenless), not one negative
+ * label. The snapshot records token status, not launch dates, so a token protocol's event is
+ * assigned to its final observed band; that current-status approximation is the model's known
+ * weakness and is disclosed wherever its scores print. Covariates are the protocol's snapshot
+ * fields (logTVL percentile within category, category token rate, 7-day change, chain count,
+ * TVL velocity) plus band dummies; they are not time-varying because the snapshot has no
+ * history. Protocols without listed_at enter at the median known age, disclosed.
+ * Scores: the comparable held-out score is P(launched by snapshot age) = 1 - prod(1-h_b) over
+ * bands lived; lifetime odds use all six bands; 12-month odds use the next four bands from
+ * the current age (slots past the last band reuse its hazard).
+ */
+const HAZARD_BAND_EDGES = [0, 90, 180, 365, 730, 1095];
+const HAZARD_COVARIATE_LABELS = ['log TVL percentile in category', 'category token rate', '7d TVL change', 'chain count', 'TVL velocity'];
+
+function hazardBandIndex(age: number): number {
+  let b = 0;
+  for (let k = 1; k < HAZARD_BAND_EDGES.length; k++) if (age >= HAZARD_BAND_EDGES[k]!) b = k;
+  return b;
+}
+
+interface HazardFit { fit: OddsFit; medAge: number }
+
+function hazardCovariates(protocols: SnapshotProtocol[], asOf: string, trainIdx: Set<number>, rateMode: 'train' | 'expanding'): number[][] {
+  const X4 = oddsFeatures(protocols, asOf, trainIdx, 4, rateMode);
+  // v4 layout: [logTvl, logAge, ageUnknown, change, changeUnknown, rate, chains, eth,
+  //             window, over3y, velocity, changeXsize, pct, share]
+  return X4.map((row) => [row[12]!, row[5]!, row[3]!, row[6]!, row[10]!]);
+}
+
+function hazardBandRow(cov: number[], band: number): number[] {
+  const dummies = [1, 2, 3, 4, 5].map((b) => (band === b ? 1 : 0));
+  return [...dummies, ...cov];
+}
+
+function fitHazard(protocols: SnapshotProtocol[], asOf: string, y: number[], trainList: number[], lambda: number, rateMode: 'train' | 'expanding'): HazardFit {
+  const ages = protocols.map((p) => ageDays(asOf, p.listed_at));
+  const medAge = median(ages.filter((a): a is number => a !== null));
+  const covs = hazardCovariates(protocols, asOf, new Set(trainList), rateMode);
+  const rowsX: number[][] = [];
+  const rowsY: number[] = [];
+  for (const i of trainList) {
+    const age = ages[i] ?? medAge;
+    const last = hazardBandIndex(age);
+    for (let b = 0; b <= last; b++) {
+      rowsX.push(hazardBandRow(covs[i]!, b));
+      rowsY.push(b === last && y[i] === 1 ? 1 : 0);
+    }
+  }
+  return { fit: fitOdds(rowsX, rowsY, lambda), medAge };
+}
+
+function hazardPredict(hf: HazardFit, covs: number[][], ages: (number | null)[], i: number): { byNow: number; lifetime: number; p12: number; hazards: number[] } {
+  const age = ages[i] ?? hf.medAge;
+  const cur = hazardBandIndex(age);
+  const hazards = [0, 1, 2, 3, 4, 5].map((b) => oddsPredict(hf.fit, hazardBandRow(covs[i]!, b)));
+  const surv = (bands: number[]): number => bands.reduce((s, b) => s * (1 - hazards[b]!), 1);
+  const lived = [0, 1, 2, 3, 4, 5].filter((b) => b <= cur);
+  const next4 = [1, 2, 3, 4].map((k) => Math.min(cur + k, 5));
+  return {
+    byNow: 1 - surv(lived),
+    lifetime: 1 - surv([0, 1, 2, 3, 4, 5]),
+    p12: Math.min(1 - surv(next4), 0.95),
+    hazards,
+  };
+}
+
+interface HazardEval {
+  lambda: number;
+  cvScores: number[]; wfScores: number[]; wfY: number[];
+  cv_auc: number; cv_brier: number; wf_auc: number; wf_brier: number;
+}
+
+/** Hazard evaluation on the same folds and walk-forward split as the logistic combos. */
+function evalHazard(protocols: SnapshotProtocol[], asOf: string, y: number[], lambda: number): HazardEval {
+  const ages = protocols.map((p) => ageDays(asOf, p.listed_at));
+  const cvScores = new Array(protocols.length).fill(0) as number[];
+  {
+    const rand = rng(4242);
+    const order = shuffled(protocols.map((_, i) => i), rand);
+    for (let f = 0; f < 5; f++) {
+      const testIdx = new Set(order.filter((_, i) => i % 5 === f));
+      const trainList = protocols.map((_, i) => i).filter((i) => !testIdx.has(i));
+      const hf = fitHazard(protocols, asOf, y, trainList, lambda, 'train');
+      const covs = hazardCovariates(protocols, asOf, new Set(trainList), 'train');
+      for (const i of testIdx) cvScores[i] = hazardPredict(hf, covs, ages, i).byNow;
+    }
+  }
+  const wfTrain = protocols.map((p, i) => i).filter((i) => protocols[i]!.listed_at !== null && protocols[i]!.listed_at! < WF_SPLIT);
+  const wfTest = protocols.map((p, i) => i).filter((i) => protocols[i]!.listed_at !== null && protocols[i]!.listed_at! >= WF_SPLIT);
+  const hf = fitHazard(protocols, asOf, y, wfTrain, lambda, 'expanding');
+  const covs = hazardCovariates(protocols, asOf, new Set(wfTrain), 'expanding');
+  const wfScores = wfTest.map((i) => hazardPredict(hf, covs, ages, i).byNow);
+  const wfY = wfTest.map((i) => y[i]!);
+  return {
+    lambda, cvScores, wfScores, wfY,
+    cv_auc: auc(cvScores, y), cv_brier: brier(cvScores, y),
+    wf_auc: auc(wfScores, wfY), wf_brier: brier(wfScores, wfY),
   };
 }
 
@@ -1081,7 +1270,7 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
   const protocols = snapshot.protocols;
   const peers = peersOf(protocols);
 
-  // value model: score the 24-variant grid on the same CV folds and walk-forward split, ship
+  // value model: score the 40-variant grid on the same CV folds and walk-forward split, ship
   // the lowest walk-forward miss only if it beats the ledger-3 linear base (variant 0)
   const valueEvals = valueVariants().map((v) => {
     const cv = cvValue(peers, v.opts, 20261211);
@@ -1109,26 +1298,138 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
   })();
   const placebo = cvValue(placeboPeers, valueOpts, 20261211);
 
-  // odds model: 3 feature sets x 4 lambdas, each with a pre-2024-OOF Platt calibration; a combo
-  // ships only if it beats the ledger-3 v2/lambda-1 walk-forward AUC and Brier
+  // odds model: ledger-5 attacks the weak spot four ways — logistic feature sets v1-v6 x 4
+  // lambdas (each with a pre-2024-OOF Platt calibration), a discrete-time hazard model at
+  // lambda {1, 3}, and v2+hazard ensembles at weights {0.5, 0.7}. A candidate ships only if
+  // it beats the ledger-4 v2/lambda-1 walk-forward AUC AND Brier on the same pre-2024 split;
+  // every trial's scores are printed either way.
   const allIdx = new Set(protocols.map((_, i) => i));
   const y = protocols.map((p) => (hasToken(p) ? 1 : 0));
   const baseRate = y.reduce((s, v) => s + v, 0) / y.length;
   const oddsEvals: OddsVariantEval[] = [];
-  for (const version of [1, 2, 3] as const) {
+  for (const version of [1, 2, 3, 4, 5, 6] as const) {
     for (const lambda of [0.3, 1, 3, 10]) oddsEvals.push(evalOddsVariant(protocols, snapshot.as_of, y, version, lambda));
   }
   const oddsBase = oddsEvals.find((e) => e.version === 2 && e.lambda === 1)!;
-  const oddsBest = oddsEvals.slice().sort((a, b) => b.wf_auc - a.wf_auc || a.wf_brier - b.wf_brier || a.cv_brier - b.cv_brier)[0]!;
-  const oddsChosen = oddsBest.wf_auc > oddsBase.wf_auc + 1e-12 && oddsBest.wf_brier < oddsBase.wf_brier_raw - 1e-12 ? oddsBest : oddsBase;
-  const chosenVersion = oddsChosen.version;
-  const chosenLambda = oddsChosen.lambda;
+  const hazardEvals = [1, 3].map((lambda) => evalHazard(protocols, snapshot.as_of, y, lambda));
+  const v2Raw = evalOddsRaw(protocols, snapshot.as_of, y, 2, 1);
+  const hazard1 = hazardEvals[0]!;
+  interface EnsembleEval {
+    w: number; cv_auc: number; cv_brier: number; wf_auc: number; wf_brier: number;
+    platt: { a: number; b: number }; platt_kept: boolean; wf_brier_calibrated: number;
+  }
+  // Aligned pre-2024 out-of-fold scores for the ensemble's two components, on the same
+  // seeded folds as the logistic Platt fits, so the ensemble calibration is fitted only
+  // inside the pre-2024 window and the walk-forward test window stays clean.
+  const ensembleOof = ((): { v2: Map<number, number>; haz: Map<number, number> } => {
+    const dated = protocols.map((p, i) => i)
+      .filter((i) => protocols[i]!.listed_at !== null && protocols[i]!.listed_at! < WF_SPLIT);
+    const agesAll = protocols.map((p) => ageDays(snapshot.as_of, p.listed_at));
+    const order = shuffled(dated, rng(4242));
+    const v2 = new Map<number, number>();
+    const haz = new Map<number, number>();
+    for (let f = 0; f < 5; f++) {
+      const testIdx = new Set(order.filter((_, i) => i % 5 === f));
+      const trainList = dated.filter((i) => !testIdx.has(i));
+      if (trainList.length === 0 || testIdx.size === 0) continue;
+      const Xf = oddsFeatures(protocols, snapshot.as_of, new Set(trainList), 2, 'train');
+      const fitF = fitOdds(trainList.map((i) => Xf[i]!), trainList.map((i) => y[i]!), 1);
+      const hf = fitHazard(protocols, snapshot.as_of, y, trainList, 1, 'train');
+      const covs = hazardCovariates(protocols, snapshot.as_of, new Set(trainList), 'train');
+      for (const i of testIdx) {
+        v2.set(i, oddsPredict(fitF, Xf[i]!));
+        haz.set(i, hazardPredict(hf, covs, agesAll, i).byNow);
+      }
+    }
+    return { v2, haz };
+  })();
+  const ensembleEvals: EnsembleEval[] = [0.5, 0.7].map((w) => {
+    const cvScores = v2Raw.cvScores.map((p, i) => w * p + (1 - w) * hazard1.cvScores[i]!);
+    const wfScores = v2Raw.wfScores.map((p, i) => w * p + (1 - w) * hazard1.wfScores[i]!);
+    const oofIdx = [...ensembleOof.v2.keys()].sort((a, b) => a - b);
+    const platt = plattFit(
+      oofIdx.map((i) => w * ensembleOof.v2.get(i)! + (1 - w) * ensembleOof.haz.get(i)!),
+      oofIdx.map((i) => y[i]!),
+    );
+    const wfBrierRaw = brier(wfScores, v2Raw.wfY);
+    const wfBrierCal = brier(wfScores.map((p) => plattPredict(p, platt)), v2Raw.wfY);
+    const plattKept = platt.b > 0 && wfBrierCal < wfBrierRaw;
+    return {
+      w,
+      cv_auc: auc(cvScores, y), cv_brier: brier(cvScores, y),
+      wf_auc: auc(wfScores, v2Raw.wfY), wf_brier: plattKept ? wfBrierCal : wfBrierRaw,
+      platt, platt_kept: plattKept, wf_brier_calibrated: wfBrierCal,
+    };
+  });
+  interface OddsCandidate {
+    kind: 'logistic' | 'hazard' | 'ensemble'; id: string; label: string;
+    cv_auc: number; cv_brier: number; wf_auc: number; wf_brier: number;
+    logistic?: OddsVariantEval; hazardLambda?: number; ensembleW?: number;
+  }
+  const oddsCandidates: OddsCandidate[] = [
+    ...oddsEvals.map((e): OddsCandidate => ({
+      kind: 'logistic', id: `v${e.version}-l${e.lambda}`, label: `v${e.version} λ=${e.lambda}${e.platt_kept ? ' + Platt' : ''}`,
+      cv_auc: e.cv_auc, cv_brier: e.cv_brier, wf_auc: e.wf_auc, wf_brier: e.wf_brier, logistic: e,
+    })),
+    ...hazardEvals.map((h): OddsCandidate => ({
+      kind: 'hazard', id: `hazard-l${h.lambda}`, label: `discrete-time hazard λ=${h.lambda}`,
+      cv_auc: h.cv_auc, cv_brier: h.cv_brier, wf_auc: h.wf_auc, wf_brier: h.wf_brier, hazardLambda: h.lambda,
+    })),
+    ...ensembleEvals.map((e): OddsCandidate => ({
+      kind: 'ensemble', id: `ensemble-${e.w}`, label: `ensemble v2 ${e.w} + hazard ${1 - e.w}${e.platt_kept ? ' + Platt' : ''}`,
+      cv_auc: e.cv_auc, cv_brier: e.cv_brier, wf_auc: e.wf_auc, wf_brier: e.wf_brier, ensembleW: e.w,
+    })),
+  ];
+  const beatsGate = (c: OddsCandidate): boolean =>
+    c.wf_auc > oddsBase.wf_auc + 1e-12 && c.wf_brier < oddsBase.wf_brier_raw - 1e-12;
+  const passing = oddsCandidates.filter(beatsGate)
+    .sort((a, b) => b.wf_auc - a.wf_auc || a.wf_brier - b.wf_brier || a.cv_brier - b.cv_brier);
+  const baseCandidate = oddsCandidates.find((c) => c.id === 'v2-l1')!;
+  const oddsChosenCand: OddsCandidate = passing.length > 0 ? passing[0]! : baseCandidate;
+  const oddsChosen: OddsVariantEval = oddsChosenCand.logistic ?? oddsBase;
+  const chosenVersion = oddsChosenCand.kind === 'logistic' ? oddsChosen.version : 2;
+  const chosenLambda = oddsChosenCand.kind === 'hazard' ? oddsChosenCand.hazardLambda! : oddsChosen.lambda;
   const ODDS_LABELS = ODDS_LABELS_BY_VERSION[chosenVersion]!;
   const X = oddsFeatures(protocols, snapshot.as_of, allIdx, chosenVersion, 'train');
-  const oddsFit = fitOdds(X, y, chosenLambda);
+  const oddsFit = fitOdds(X, y, oddsChosenCand.kind === 'logistic' ? chosenLambda : 1);
   const oddsPredictFinal = (x: number[]): number => {
     const raw = oddsPredict(oddsFit, x);
-    return oddsChosen.platt_kept ? plattPredict(raw, oddsChosen.platt) : raw;
+    return oddsChosenCand.kind === 'logistic' && oddsChosen.platt_kept ? plattPredict(raw, oddsChosen.platt) : raw;
+  };
+  // final hazard fit (all protocols, train-mode covariates) for hazard/ensemble shipping
+  const allList = protocols.map((_, i) => i);
+  const finalHazard = fitHazard(protocols, snapshot.as_of, y, allList, oddsChosenCand.kind === 'hazard' ? chosenLambda : 1, 'train');
+  const finalHazardCovs = hazardCovariates(protocols, snapshot.as_of, allIdx, 'train');
+  const finalAges = protocols.map((p) => ageDays(snapshot.as_of, p.listed_at));
+  /** Per-row shipped odds: lifetime probability, pre-haircut 12-month odds, and logit drivers. */
+  const shippedOdds = (i: number, age: number | null): { pLife: number; p12raw: number; drivers: { label: string; push: number }[] } => {
+    const plattScale = oddsChosenCand.kind === 'logistic' && oddsChosen.platt_kept ? oddsChosen.platt.b : 1;
+    const logisticDrivers = (): { label: string; push: number }[] =>
+      X[i]!.map((v, j) => ({ label: ODDS_LABELS[j]!, push: r3(plattScale * oddsFit.beta[j + 1]! * ((v - oddsFit.means[j]!) / oddsFit.sds[j]!)) }))
+        .sort((a, b) => Math.abs(b.push) - Math.abs(a.push)).slice(0, 4);
+    if (oddsChosenCand.kind === 'hazard') {
+      const hp = hazardPredict(finalHazard, finalHazardCovs, finalAges, i);
+      const cov = finalHazardCovs[i]!;
+      const drivers = HAZARD_COVARIATE_LABELS.map((label, j) => ({
+        label,
+        push: r3(finalHazard.fit.beta[6 + j]! * ((cov[j]! - finalHazard.fit.means[5 + j]!) / finalHazard.fit.sds[5 + j]!)),
+      })).sort((a, b) => Math.abs(b.push) - Math.abs(a.push)).slice(0, 4);
+      return { pLife: hp.lifetime, p12raw: hp.p12, drivers };
+    }
+    const pLog = oddsPredictFinal(X[i]!);
+    if (oddsChosenCand.kind === 'ensemble') {
+      // The shipped ensemble probability is the evaluated score itself — v2's lifetime
+      // probability averaged with the hazard's launched-by-now probability (both estimate
+      // "records a token"), Platt-calibrated when the calibration shipped — and the
+      // 12-month odds come from the same constant-hazard conversion as the logistic model.
+      const w = oddsChosenCand.ensembleW!;
+      const ev = ensembleEvals.find((e) => e.w === w)!;
+      const hp = hazardPredict(finalHazard, finalHazardCovs, finalAges, i);
+      const score = w * pLog + (1 - w) * hp.byNow;
+      const pLife = ev.platt_kept ? plattPredict(score, ev.platt) : score;
+      return { pLife, p12raw: odds12(pLife, age), drivers: logisticDrivers() };
+    }
+    return { pLife: pLog, p12raw: odds12(pLog, age), drivers: logisticDrivers() };
   };
   const toScores = (e: OddsVariantEval): OddsScores => ({
     cv_auc: r3(e.cv_auc), cv_brier: r3(e.cv_brier), wf_auc: r3(e.wf_auc), wf_brier: r3(e.wf_brier_raw),
@@ -1147,6 +1448,17 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
     const keptIdx = protocols.map((_, i) => i).filter((i) => ages[i] === null || ages[i]! >= 90);
     const kept = keptIdx.map((i) => protocols[i]!);
     const keptY = keptIdx.map((i) => y[i]!);
+    if (oddsChosenCand.kind === 'hazard') {
+      const h = evalHazard(kept, snapshot.as_of, keptY, chosenLambda);
+      return { removed_n: removed, missing_age_n: missing, kept_n: kept.length, cv_auc: r3(h.cv_auc), cv_brier: r3(h.cv_brier) };
+    }
+    if (oddsChosenCand.kind === 'ensemble') {
+      const w = oddsChosenCand.ensembleW!;
+      const lr = evalOddsRaw(kept, snapshot.as_of, keptY, 2, 1);
+      const h = evalHazard(kept, snapshot.as_of, keptY, 1);
+      const cvScores = lr.cvScores.map((p, i) => w * p + (1 - w) * h.cvScores[i]!);
+      return { removed_n: removed, missing_age_n: missing, kept_n: kept.length, cv_auc: r3(auc(cvScores, keptY)), cv_brier: r3(brier(cvScores, keptY)) };
+    }
     const raw = evalOddsRaw(kept, snapshot.as_of, keptY, chosenVersion, chosenLambda);
     return { removed_n: removed, missing_age_n: missing, kept_n: kept.length, cv_auc: r3(raw.cv_auc), cv_brier: r3(raw.cv_brier) };
   })();
@@ -1184,13 +1496,11 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
     const i = protocols.indexOf(p);
     const age = ageDays(snapshot.as_of, p.listed_at);
     const launch = launchValue(fit, p.tvl_usd, p.category);
-    const pLife = oddsPredictFinal(X[i]!);
+    const shipped = shippedOdds(i, age);
+    const pLife = shipped.pLife;
     const structural = structuralFor(p);
-    const p12 = Math.min(odds12(pLife, age) * structural.multiplier, 0.95);
-    const plattScale = oddsChosen.platt_kept ? oddsChosen.platt.b : 1;
-    const drivers = X[i]!.map((v, j) => ({ label: ODDS_LABELS[j]!, push: r3(plattScale * oddsFit.beta[j + 1]! * ((v - oddsFit.means[j]!) / oddsFit.sds[j]!)) }))
-      .sort((a, b) => Math.abs(b.push) - Math.abs(a.push)).slice(0, 4);
-    return { p, age, launch, pLife, p12, ev: Math.max(1, Math.round(launch * p12)), structural, drivers };
+    const p12 = Math.min(shipped.p12raw * structural.multiplier, 0.95);
+    return { p, age, launch, pLife, p12, ev: Math.max(1, Math.round(launch * p12)), structural, drivers: shipped.drivers };
   });
   scored.sort((a, b) => b.ev - a.ev || (a.p.slug < b.p.slug ? -1 : 1));
   // Cap the board, but a watchlist row is never cut: the watchlist is the floor.
@@ -1207,7 +1517,7 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
   const farmNetBar = (() => {
     let best = 400;
     let bestDist = Infinity;
-    for (const bar of [20, 35, 50, 75, 100, 150, 200, 300, 400]) {
+    for (const bar of [20, 35, 50, 75, 100, 150, 200, 300, 400, 600, 800, 1200, 1600, 2400, 3200, 4800]) {
       const n = economics.filter((e, i) => verdictFor(e, finalScored[i]!.p12, bar) === 'FARM').length;
       if (n <= 60 && Math.abs(n - 35) < bestDist) { best = bar; bestDist = Math.abs(n - 35); }
     }
@@ -1390,7 +1700,10 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
       { label: 'tier counts sum to the board', ok: tiers.filter((t) => t === 1).length + tiers.filter((t) => t === 2).length + tiers.filter((t) => t === 0).length === board.length },
       { label: 'thin-chain count matches the bands', ok: bands.filter((b) => b.thin).length === board.filter((r) => r.model.chain_thin).length },
       { label: 'FARM verdicts clear every FARM bar', ok: plans.every((pl, i) => pl.verdict !== 'FARM' || (pl.net >= farmNetBar && pl.per_hour >= 1.5 && finalScored[i]!.p12 >= 0.25 && pl.hold_days <= 180)) },
-      { label: 'held-out evidence is finite', ok: [cv.miss, wfMiss, oddsChosen.cv_auc, oddsChosen.wf_auc, oddsChosen.wf_brier, censoring.cv_auc].every((v) => Number.isFinite(v)) },
+      { label: 'held-out evidence is finite', ok: [cv.miss, wfMiss, oddsChosenCand.cv_auc, oddsChosenCand.wf_auc, oddsChosenCand.wf_brier, censoring.cv_auc].every((v) => Number.isFinite(v)) },
+      { label: 'odds trial scores are finite', ok: oddsCandidates.every((c) => [c.cv_auc, c.cv_brier, c.wf_auc, c.wf_brier].every((v) => Number.isFinite(v))) },
+      { label: 'shipped odds clears or matches the gate', ok: oddsChosenCand.id === 'v2-l1' || beatsGate(oddsChosenCand) },
+      { label: 'value d-grid carries finite misses', ok: [12, 16, 24, 32].every((d) => valueEvals.some((v) => v.opts.offsetDenom === d && Number.isFinite(v.wf_miss) && Number.isFinite(v.cv_miss))) },
     ];
     const failed = checks.filter((c) => !c.ok);
     if (failed.length > 0) throw new SnapshotError(`runtime self-checks failed: ${failed.map((c) => c.label).join('; ')}`);
@@ -1405,15 +1718,18 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
     cv_miss: r3(cv.miss), cv_baseline_miss: r3(cv.baselineMiss),
     wf_miss: r3(wfMiss), wf_baseline_miss: r3(wfBaseMiss), wf_train_n: wfTrainN, wf_test_n: wfTestN,
     ablation_no_offset_miss: r3(cvNoOffset.miss), ablation_b1_miss: r3(cvB1.miss), placebo_miss: r3(placebo.miss),
-    odds_cv_auc: r3(oddsChosen.cv_auc), odds_cv_brier: r3(oddsChosen.cv_brier),
-    odds_wf_auc: r3(oddsChosen.wf_auc), odds_wf_brier: r3(oddsChosen.wf_brier),
+    odds_cv_auc: r3(oddsChosenCand.cv_auc), odds_cv_brier: r3(oddsChosenCand.cv_brier),
+    odds_wf_auc: r3(oddsChosenCand.wf_auc), odds_wf_brier: r3(oddsChosenCand.wf_brier),
     odds_base_rate: r3(baseRate),
     odds_v1: scoresV1, odds_v2: scoresV2, odds_v3: scoresV3,
-    odds_chosen: `v${chosenVersion} λ=${chosenLambda}${oddsChosen.platt_kept ? ' + Platt' : ''}`,
+    odds_chosen: oddsChosenCand.label,
     odds_lambda: chosenLambda,
-    odds_platt: {
+    odds_platt: oddsChosenCand.kind === 'logistic' ? {
       a: r4(oddsChosen.platt.a), b: r4(oddsChosen.platt.b), kept: oddsChosen.platt_kept,
       fitted_n: oddsChosen.platt_n, wf_brier_raw: r3(oddsChosen.wf_brier_raw), wf_brier_calibrated: r3(oddsChosen.wf_brier_calibrated),
+    } : {
+      a: 0, b: 1, kept: false, fitted_n: 0,
+      wf_brier_raw: r3(oddsChosenCand.wf_brier), wf_brier_calibrated: r3(oddsChosenCand.wf_brier),
     },
     odds_variants: oddsEvals.map((e) => ({
       id: `v${e.version}-l${e.lambda}`, label: `v${e.version} · λ=${e.lambda}`,
@@ -1421,8 +1737,34 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
       cv_auc: r3(e.cv_auc), cv_brier: r3(e.cv_brier), wf_auc: r3(e.wf_auc),
       wf_brier_raw: r3(e.wf_brier_raw), wf_brier: r3(e.wf_brier),
       platt_a: r4(e.platt.a), platt_b: r4(e.platt.b), platt_kept: e.platt_kept,
-      kept: e.version === chosenVersion && e.lambda === chosenLambda,
+      kept: oddsChosenCand.kind === 'logistic' && e.version === chosenVersion && e.lambda === chosenLambda,
     })),
+    odds_trials: (() => {
+      const bestOfVersion = (v: number): OddsVariantEval =>
+        oddsEvals.filter((e) => e.version === v).slice().sort((a, b) => b.wf_auc - a.wf_auc || a.wf_brier - b.wf_brier)[0]!;
+      const trial = (id: string, label: string, c: { cv_auc: number; cv_brier: number; wf_auc: number; wf_brier: number }, note: string): OddsTrialScore => ({
+        id, label, cv_auc: r3(c.cv_auc), cv_brier: r3(c.cv_brier), wf_auc: r3(c.wf_auc), wf_brier: r3(c.wf_brier),
+        kept: oddsChosenCand.id === id, note,
+      });
+      const v4 = bestOfVersion(4);
+      const v5 = bestOfVersion(5);
+      const v6 = bestOfVersion(6);
+      return [
+        trial('v2-l1', 'v2 λ=1 (ledger-4 base)', { cv_auc: oddsBase.cv_auc, cv_brier: oddsBase.cv_brier, wf_auc: oddsBase.wf_auc, wf_brier: oddsBase.wf_brier }, 'the gate every ledger-5 trial must beat on both WF AUC and Brier'),
+        trial(`v4-l${v4.lambda}`, `v4 λ=${v4.lambda} (best of λ grid)`, v4, 'v2 + TVL percentile in category + category TVL share'),
+        trial(`v5-l${v5.lambda}`, `v5 λ=${v5.lambda} (best of λ grid)`, v5, 'v2 + 15-nearest-neighbour token rate'),
+        trial(`v6-l${v6.lambda}`, `v6 λ=${v6.lambda} (best of λ grid)`, v6, 'v2 + all three ledger-5 features'),
+        trial('hazard-l1', 'discrete-time hazard λ=1', hazardEvals[0]!, 'six age bands, band-exposure censoring, event in final observed band'),
+        trial('hazard-l3', 'discrete-time hazard λ=3', hazardEvals[1]!, 'same hazard model, stronger shrinkage'),
+        trial('ensemble-0.5', `ensemble v2 0.5 + hazard 0.5${ensembleEvals[0]!.platt_kept ? ' + Platt' : ''}`, ensembleEvals[0]!, 'equal average of v2 probability and hazard by-now probability; Platt fitted on pre-2024 OOF ensemble scores only'),
+        trial('ensemble-0.7', `ensemble v2 0.7 + hazard 0.3${ensembleEvals[1]!.platt_kept ? ' + Platt' : ''}`, ensembleEvals[1]!, 'logistic-leaning average; Platt fitted on pre-2024 OOF ensemble scores only'),
+      ];
+    })(),
+    odds_gate: { wf_auc: r3(oddsBase.wf_auc), wf_brier: r3(oddsBase.wf_brier_raw) },
+    value_d_grid: [12, 16, 24, 32].map((d) => {
+      const v = valueEvals.find((q) => q.opts.shape === valueChosen.opts.shape && q.opts.huberK === valueChosen.opts.huberK && q.opts.offsetDenom === d)!;
+      return { d, wf_miss: r3(v.wf_miss), cv_miss: r3(v.cv_miss), kept: v.id === valueChosen.id };
+    }),
     self_checks: selfChecks,
     censoring,
     tier1_n: tiers.filter((t) => t === 1).length,
@@ -1437,7 +1779,9 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
     offsets: [...fit.offsets.entries()].map(([category, offset]) => ({
       category, offset: r3(offset), n: peers.filter((q) => q.cat === category).length,
     })).sort((a, b) => Math.abs(b.offset) - Math.abs(a.offset)).slice(0, 10),
-    odds_coefs: ODDS_LABELS.map((label, j) => ({ label, coef: r3((oddsChosen.platt_kept ? oddsChosen.platt.b : 1) * oddsFit.beta[j + 1]!) })),
+    odds_coefs: oddsChosenCand.kind === 'hazard'
+      ? HAZARD_COVARIATE_LABELS.map((label, j) => ({ label, coef: r3(finalHazard.fit.beta[6 + j]!) }))
+      : ODDS_LABELS.map((label, j) => ({ label, coef: r3((oddsChosenCand.kind === 'logistic' && oddsChosen.platt_kept ? oddsChosen.platt.b : 1) * oddsFit.beta[j + 1]!) })),
   };
 
   const radar: RadarData = {

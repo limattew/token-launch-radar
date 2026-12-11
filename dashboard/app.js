@@ -1,7 +1,5 @@
-// Launch Ledger dashboard: renders window.RADAR (data.js, written by main.ts) with no network.
-// Board with filters/sort, per-protocol detail (value decomposition, odds drivers, nearest peers,
-// costed farm plan), a 3-way compare strip and CSV export. Evidence numbers live in index.html
-// (static text) and in data.js (computed); both come from the same deterministic fit.
+// Launch Ledger dashboard: renders window.RADAR (data.js) with no network — board,
+// detail, compare, CSV. Evidence text lives in index.html; computed figures in data.js.
 (function () {
   'use strict';
   var D = window.RADAR;
@@ -53,6 +51,51 @@
   $('ev-thin').textContent = E.chain_thin_n;
   $('ev-farmbar').textContent = E.farm_net_bar;
   $('ev-checks').textContent = E.self_checks.passed + '/' + E.self_checks.total;
+  $('c-peers').textContent = E.peer_n;
+  if (D.integrity) {
+    var setHash = function (id, h) { var el = $(id); if (el) { el.textContent = String(h).slice(0, 16) + '…'; el.title = h; } };
+    setHash('i-data', D.integrity.dataset_sha256);
+    setHash('i-build', D.integrity.build_sha256);
+    $('i-model').textContent = D.integrity.model_version;
+    $('i-asof').textContent = D.integrity.as_of;
+    $('i-checks').textContent = D.integrity.checks;
+  }
+
+  // full variant grids render from evidence (static HTML keeps the headline rows)
+  var vv = $('value-variants');
+  if (vv && E.value_variants) {
+    vv.innerHTML = '<tr><th>Variant</th><th>WF</th><th>CV</th></tr>' + E.value_variants.map(function (v) {
+      return '<tr' + (v.kept ? ' class="kept"' : '') + '><td>' + esc(v.label) + '</td><td>' + x3(v.wf_miss) + '</td><td>' + x3(v.cv_miss) + '</td></tr>';
+    }).join('');
+  }
+  var ov = $('odds-variants');
+  if (ov && E.odds_variants) {
+    ov.innerHTML = '<tr><th>Feature set</th><th>CV AUC/Brier</th><th>WF AUC</th><th>WF Brier</th></tr>' + E.odds_variants.map(function (v) {
+      return '<tr><td>' + esc(v.label) + '</td><td>' + n3(v.cv_auc) + '/' + n3(v.cv_brier) + '</td><td>' + n3(v.wf_auc) + '</td><td>' + n3(v.wf_brier) + '</td></tr>';
+    }).join('');
+  }
+
+  // methodology case study fills from the current #1 row (static HTML is the fallback)
+  var r0 = D.rows[0];
+  if (r0) {
+    $('cs-name').textContent = r0.name;
+    $('cs-name2').textContent = r0.name;
+    $('cs-cat').textContent = r0.category || 'uncategorized';
+    $('cs-tvl').textContent = usd(r0.tvl_usd);
+    $('cs-age').textContent = r0.age_days == null ? 'undated' : r0.age_days + ' days';
+    $('cs-pct').textContent = Math.round((r0.tvl_pct_category || 0) * 100) + 'th';
+    $('cs-size').textContent = usd(r0.size_value_usd);
+    $('cs-offset').textContent = '×' + r0.offset_mult.toFixed(2);
+    $('cs-curve').textContent = usd(r0.size_value_usd * r0.offset_mult);
+    $('cs-neff').textContent = r0.peer_n_eff == null ? 'n/a' : r0.peer_n_eff.toFixed(1);
+    $('cs-peer').textContent = r0.peer_value_usd == null ? 'n/a' : usd(r0.peer_value_usd);
+    $('cs-alpha').textContent = r0.peer_alpha == null ? '0' : r0.peer_alpha.toFixed(2);
+    $('cs-launch').textContent = usd(r0.launch_value_usd);
+    $('cs-odds').textContent = pct(r0.odds12, 0);
+    $('cs-ev').textContent = usd(r0.implied_value_usd);
+    $('cs-disc').textContent = usd(r0.discounted_ev_usd);
+    $('cs-net').textContent = usd(r0.farm.net);
+  }
 
   var state = { q: '', cat: '', chain: '', verdict: '', minEv: 0, sort: 'ev', selected: null, compare: [] };
 
@@ -147,6 +190,7 @@
         '<td class="num">' + usd(d.conservative) + '</td>' +
         '<td class="num">' + usd(d.discounted) + '</td>' +
         '<td><span class="chip ' + d.verdict + '">' + d.verdict + '</span></td>' +
+        '<td><span class="chip act-' + r.action + '">' + r.action + '</span></td>' +
         '<td class="num band">' + r.rank_p10 + '–' + r.rank_p90 + '</td>' +
         '<td class="num">' + chg(r.change_7d) + '</td></tr>';
     }).join('');
@@ -194,42 +238,70 @@
       return m ? '<li>' + esc(m[1]) + '<br><span class="sc">Cost: ' + esc(m[2]) + ' · Time: ' + esc(m[3]) + '</span></li>' : '<li>' + esc(s) + '</li>';
     }).join('');
     var verdictWhy = {
-      FARM: 'expected net clears the $' + D.farm_net_bar + ' bar and $1.50 per active hour after gas, the ' + scenario.hurdle + '% crypto-native hurdle and a 50% dilution haircut, with 12-month launch odds over 25% and payback inside the hold.',
+      FARM: 'expected net clears the $' + D.farm_net_bar + ' bar and $1.50 per active hour after gas, the ' + scenario.hurdle + '% crypto-native hurdle and a 50% dilution haircut, with 12-month propensity over 25% and payback inside the hold.',
       MARGINAL: 'expected airdrop beats costs, but the net, hourly rate or odds miss a FARM bar — size small or wait for a stronger signal.',
       WAIT: 'TVL fell at least 15% in 7 days; the exit rule says wait for the slide to stop before farming.',
       SKIP: 'expected airdrop does not cover gas plus the ' + scenario.hurdle + '% hurdle at this capital size.'
     }[d.verdict];
+    var catPct = Math.round((r.tvl_pct_category || 0) * 100);
+    var baseRate = Math.round(((D.evidence && D.evidence.odds_base_rate) || 0.549) * 100);
+    var signals = [];
+    signals.push('TVL sits at the ' + catPct + 'th percentile of ' + (r.category || 'its category') + ' protocols in the snapshot');
+    if (r.chain_peer_rate != null) signals.push('Primary-chain peers record tokens ' + pct(r.chain_peer_rate, 0) + ' of the time (n=' + r.chain_peer_n + ') vs a ' + baseRate + '% base rate');
+    else signals.push('No primary-chain peers in the snapshot — chain evidence is absent, not negative');
+    if (r.age_days == null) signals.push('No listed date in the snapshot — age features fall back to the median');
+    else if (r.age_days >= 180 && r.age_days <= 730) signals.push('Age ' + r.age_days + 'd sits in the 180–730d window where the fitted model sees launch propensity peak');
+    else if (r.age_days < 180) signals.push('Only ' + r.age_days + 'd old — young; its odds lean on TVL velocity more than age');
+    else if (r.age_days > 1095) signals.push('Over 3 years old without a token — the model discounts late launches');
+    else signals.push('Age ' + r.age_days + 'd, past the 180–730d peak window');
+    if (r.category_rate != null) signals.push('Category peers launch ' + pct(r.category_rate, 0) + ' of the time (n=' + r.category_n + ')');
+    if (r.drivers.length) signals.push('Strongest model driver: ' + r.drivers[0].label + ' (' + (r.drivers[0].push > 0 ? '+' : '') + r.drivers[0].push.toFixed(2) + ' logit push)');
+    var bandX = r.value_p10 > 0 ? (r.value_p90 / r.value_p10) : 0;
+    var keyUncertainty = r.chain_thin
+      ? 'Key uncertainty: thin chain evidence (n=' + r.chain_peer_n + ' peers) — the value band is widened ×1.5 and the chain-level launch climate is barely observed.'
+      : 'Key uncertainty: the launch-value band spans ×' + bandX.toFixed(1) + ' (p10–p90), so EV is a range, not a point.';
+    var curveLaunch = r.size_value_usd * r.offset_mult;
     el.innerHTML =
       '<button class="close-x" id="d-close" type="button">Close</button>' +
       '<h2>#' + d.srank + ' ' + esc(r.name) + (r.watchlist ? '<span class="watch">watchlist</span>' : '') + '</h2>' +
       '<p class="small">' + esc(r.category || 'Uncategorized') + ' · ' + esc(r.chains.join(', ')) + ' · listed ' + esc(r.listed_at || 'unknown') +
       (r.age_days != null ? ' (' + r.age_days + ' days before the snapshot)' : '') + ' · 7d TVL ' + (r.change_7d == null ? 'n/a' : (r.change_7d > 0 ? '+' : '') + r.change_7d.toFixed(1) + '%') + '</p>' +
-      '<p class="verdict-line"><span class="chip ' + d.verdict + '">' + d.verdict + '</span> Expected value <b>' + usdFull(d.ev) + '</b> — ' + verdictWhy + '</p>' +
+      '<p class="verdict-line"><span class="chip ' + d.verdict + '">' + d.verdict + '</span> <span class="chip act-' + r.action + '">' + r.action + '</span> Score (propensity × median value) <b>' + usdFull(d.ev) + '</b> — ' + verdictWhy + '</p>' +
       '<div class="d-grid">' +
-      '<div class="d-card"><h3>Value decomposition</h3>' +
-      kv('TVL', usdFull(r.tvl_usd)) +
-      kv('Size-curve value at this TVL', usd(r.size_value_usd)) +
-      kv('Category offset ×', r.offset_mult.toFixed(2)) +
-      kv('Smearing correction (in curve)', '×' + r.smearing.toFixed(2)) +
-      kv('Launch value if it launches', usdFull(d.launch)) +
-      kv('Launch value band (p10–p90, base model)', usd(r.value_p10) + ' – ' + usd(r.value_p90)) +
-      kv('Launch value interquartile band (p25–p75)', usd(r.value_p25) + ' – ' + usd(r.value_p75)) +
-      (r.chain_thin ? '<p class="small">Thin chain evidence — band widened ×1.5: fewer than 5 snapshot peers share this protocol’s primary chain, so the bootstrap band is stretched in log space before use.</p>' : '') +
-      kv('Conservative EV (p10 launch value × odds)', usdFull(d.conservative)) +
-      kv('Rank band (bootstrap, base model)', r.rank_p10 + ' – ' + r.rank_p90) +
-      tierDetail(r) +
-      '</div>' +
-      '<div class="d-card"><h3>Launch odds</h3>' +
-      kv('Lifetime token probability', pct(r.odds_life)) +
+      '<div class="d-card"><h3>Probability breakdown</h3>' +
+      kv('Snapshot-token propensity (model score)', pct(r.odds_life)) +
       kv('Category peer token rate', r.category_rate == null ? 'n/a' : pct(r.category_rate)) +
       kv('Chain peers (primary chain, leave-one-out)', r.chain_peer_rate == null ? 'n/a (n=' + r.chain_peer_n + ')' : pct(r.chain_peer_rate) + ' record a token (n=' + r.chain_peer_n + ')') +
       kv('Structural haircut', r.structural_multiplier < 1 ? '×' + r.structural_multiplier : 'none') +
-      kv('12-month launch odds (after haircut)', pct(r.odds12)) +
-      kv('Expected value (launch × odds)', usdFull(d.ev)) +
-      kv('Median wait to launch (constant hazard)', r.wait_months.toFixed(1) + ' months') +
-      kv('EV after time discount (12%/yr)', usdFull(d.discounted) + ' (×' + r.discount_factor.toFixed(3) + ')') +
+      kv('Token odds, 12m planning window (propensity, after haircut)', pct(r.odds12)) +
+      '<p class="small">Label: token presence at the snapshot (mcap, gecko_id or symbol recorded). No launch dates, so the 12-month figure is a planning-window propensity, not a probability validated against realized 12-month launches.</p>' +
       (r.structural_reason !== 'none' ? '<p class="small">' + esc(r.structural_reason) + '.</p>' : '') +
       '<p class="small">Strongest drivers (logit push, + raises odds):</p>' + drivers +
+      '</div>' +
+      '<div class="d-card"><h3>Valuation breakdown</h3>' +
+      kv('TVL', usdFull(r.tvl_usd)) +
+      kv('Size-curve value at this TVL', usd(r.size_value_usd)) +
+      kv('Category offset ×', r.offset_mult.toFixed(2)) +
+      kv('Retransformation scale (median-optimal)', '×' + r.smearing.toFixed(2)) +
+      kv('Curve launch value', usd(curveLaunch)) +
+      (r.peer_value_usd != null ? kv('Local peer estimate (α=' + r.peer_alpha.toFixed(2) + ', n_eff=' + r.peer_n_eff.toFixed(1) + ')', usd(r.peer_value_usd)) : '') +
+      kv('Conditional median launch value', usdFull(d.launch)) +
+      kv('Score = propensity × median value', pct(r.odds12, 0) + ' × ' + usd(d.launch) + ' = ' + usdFull(d.ev)) +
+      kv('Median wait to launch (constant hazard)', r.wait_months.toFixed(1) + ' months') +
+      kv('EV after time discount (12%/yr)', usdFull(d.discounted) + ' (×' + r.discount_factor.toFixed(3) + ')') +
+      '</div>' +
+      '<div class="d-card"><h3>Why this protocol — evidence</h3>' +
+      '<ul class="why">' + signals.map(function (s) { return '<li>' + esc(s) + '</li>'; }).join('') + '</ul>' +
+      '<p class="uncertainty-line">' + esc(keyUncertainty) + '</p>' +
+      '</div>' +
+      '<div class="d-card"><h3>Uncertainty</h3>' +
+      kv('Launch value band (p10–p90, base model)', usd(r.value_p10) + ' – ' + usd(r.value_p90)) +
+      kv('Launch value interquartile band (p25–p75)', usd(r.value_p25) + ' – ' + usd(r.value_p75)) +
+      (r.chain_thin ? '<p class="small">Thin chain evidence — band widened ×1.5: fewer than 5 snapshot peers share this protocol’s primary chain, so the bootstrap band is stretched in log space before use.</p>' : '') +
+      kv('Conservative EV (p10 launch value × propensity)', usdFull(d.conservative)) +
+      kv('Rank band (bootstrap, base model)', r.rank_p10 + ' – ' + r.rank_p90) +
+      '<p class="small">Value-model honesty: walk-forward ×2.032 but CV ×3.949 (curve ×3.341) — locality helps forward in time, hurts random folds; the CV regression is the price of the WF gain.</p>' +
+      tierDetail(r) +
       '</div>' +
       '<div class="d-card"><h3>Nearest live peers</h3>' +
       '<table class="peers"><tr><th>Protocol</th><th>TVL</th><th>Mcap</th><th>mcap/TVL</th></tr>' + peers + '</table>' +
@@ -257,8 +329,8 @@
       ['Rank', function (d) { return '#' + d.srank + ' (' + d.base.rank_p10 + '–' + d.base.rank_p90 + ')'; }],
       ['TVL', function (d) { return usd(d.base.tvl_usd); }],
       ['Launch value', function (d) { return usd(d.launch); }],
-      ['Odds 12m', function (d) { return pct(d.base.odds12, 0); }],
-      ['Expected value', function (d) { return usd(d.ev); }],
+      ['Token odds (propensity)', function (d) { return pct(d.base.odds12, 0); }],
+      ['Score (propensity × median value)', function (d) { return usd(d.ev); }],
       ['Conservative EV (p10)', function (d) { return usd(d.conservative); }],
       ['EV after time discount', function (d) { return usd(d.discounted); }],
       ['Verdict', function (d) { return d.verdict; }],
@@ -309,15 +381,16 @@
   $('cmp-clear').addEventListener('click', function () { state.compare = []; renderCompare(); renderBoard(); });
   $('btn-csv').addEventListener('click', function () {
     var rows = filtered();
-    var head = 'rank,slug,name,category,chains,tvl_usd,change_7d,launch_value_usd,odds_12m,implied_value_usd,conservative_ev_usd,discounted_ev_usd,wait_months,tier,chain_peer_rate,chain_peer_n,chain_thin,value_p10,value_p25,value_p75,value_p90,rank_p10,rank_p90,verdict,farm_net_usd,farm_net_per_hour,structural_multiplier,category_token_rate';
+    var head = 'rank,slug,name,category,chains,tvl_usd,change_7d,launch_value_usd,odds_12m,implied_value_usd,conservative_ev_usd,discounted_ev_usd,wait_months,tier,chain_peer_rate,chain_peer_n,chain_thin,value_p10,value_p25,value_p75,value_p90,rank_p10,rank_p90,verdict,action,farm_net_usd,farm_net_per_hour,structural_multiplier,category_token_rate,peer_value_usd,peer_alpha,peer_n_eff,tvl_pct_category';
     var lines = rows.map(function (d) {
       var r = d.base;
       return [d.srank, r.slug, '"' + r.name.replace(/"/g, '""') + '"', '"' + (r.category || '') + '"', '"' + r.chains.join(';') + '"',
         r.tvl_usd, r.change_7d == null ? '' : r.change_7d, d.launch, r.odds12, d.ev,
         d.conservative, d.discounted, r.wait_months, r.tier,
         r.chain_peer_rate == null ? '' : r.chain_peer_rate, r.chain_peer_n, r.chain_thin ? 1 : 0,
-        r.value_p10, r.value_p25, r.value_p75, r.value_p90, r.rank_p10, r.rank_p90, d.verdict, d.net.toFixed(2), d.per_hour.toFixed(2),
-        r.structural_multiplier, r.category_rate == null ? '' : r.category_rate].join(',');
+        r.value_p10, r.value_p25, r.value_p75, r.value_p90, r.rank_p10, r.rank_p90, d.verdict, r.action, d.net.toFixed(2), d.per_hour.toFixed(2),
+        r.structural_multiplier, r.category_rate == null ? '' : r.category_rate,
+        r.peer_value_usd == null ? '' : r.peer_value_usd, r.peer_alpha == null ? '' : r.peer_alpha, r.peer_n_eff == null ? '' : r.peer_n_eff, r.tvl_pct_category].join(',');
     });
     var blob = new Blob([head + '\n' + lines.join('\n') + '\n'], { type: 'text/csv' });
     var a = document.createElement('a');

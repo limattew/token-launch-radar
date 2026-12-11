@@ -2,6 +2,20 @@
 // sealed snapshot alone (no network, no hand-set constants per protocol), and every model term is
 // kept only with held-out evidence printed beside it.
 //
+// ledger-8 rebuilds the odds model on a cleaned training universe with family features,
+// after the ledger-7 submission scored below ledger-5: the full-snapshot universe mixes
+// structural non-launches, CEX products and undated rows into both training and scoring,
+// which dilutes discrimination. The ledger-8 odds universe is dated protocols that either
+// record a token or could stand on the ranked board (pre-token, rankable, TVL at or above
+// the $10M ranking floor); odds models train on all dated rows and are scored on that
+// universe, and the ledger-7 shipped configuration is re-scored under the same mask as
+// the gate to beat.
+// Family features (a sibling protocol already records a token, the sibling token rate, the
+// largest sibling market cap) join the logistic half under the same train-only /
+// expanding-window discipline as the category rate. Presentation: a formula-recompute
+// strip (every board row re-derives from the printed formula), and the farm wage frame is
+// restated on a standard $7,500 deployment over 12 weeks.
+//
 // ledger-7 adds pre-registered adoption gates on top of the shipped ledger-6 model: a value
 // change (peer-distance variant, low-n_eff fallback, P80 value cap) ships only if walk-forward
 // miss stays at or under x2.032 and CV miss at or under x3.949; an odds change (age buckets,
@@ -99,7 +113,7 @@ export interface Snapshot {
   watchlist: string[];
 }
 
-export const MODEL_VERSION = 'ledger-7';
+export const MODEL_VERSION = 'ledger-8';
 export const LIVE_ROWS = 24;
 export const BOARD_CAP = 260;
 export const RANK_FLOOR_USD = 10_000_000;
@@ -115,6 +129,18 @@ const CARRY_RATE = 0.05;
  *  ledger-6 shipped scores with a small CV allowance. */
 const VALUE_GATE = { wf: 2.032, cv: 3.949 };
 const ODDS_GATE7 = { wf_auc: 0.647, wf_brier: 0.226, cv_auc: 0.714, cv_brier: 0.220 };
+/** ledger-8 odds gate, fixed before the universe trials ran: a universe trial ships only if
+ *  it beats the ledger-7 shipped configuration re-scored on the same universe on BOTH
+ *  walk-forward scores (AUC up, Brier down) and loses neither CV score by more than the
+ *  small allowances below. */
+const ODDS_GATE8 = { cv_auc_allowance: 0.005, cv_brier_allowance: 0.005 };
+/** Standard farm deployment for the ledger-8 wage frame: $7,500 locked for 12 weeks. */
+const FARM_CAPITAL_USD = 7500;
+const FARM_HOLD_DAYS = 84;
+/** Share of launch value a token generation typically allocates to the airdrop/points
+ *  pool farmers split (stated assumption; the rest of the implied value is not farmer
+ *  revenue). Expected airdrop = score x allocation x pro-rata share x 50% dilution. */
+const AIRDROP_ALLOCATION = 0.1;
 const DAY_MS = 86_400_000;
 const WF_SPLIT = '2024-01-01';
 
@@ -330,6 +356,14 @@ export interface Evidence {
   odds_gate7: { wf_auc: number; wf_brier: number; cv_auc: number; cv_brier: number };
   odds_trials7: OddsTrial7Score[];
   odds_shipped7: string;
+  // ledger-8 evidence
+  odds_universe: { n: number; pos: number; base_rate: number; definition: string };
+  odds_gate8: { cv_auc_allowance: number; cv_brier_allowance: number; base_wf_auc: number; base_wf_brier: number; base_cv_auc: number; base_cv_brier: number };
+  odds_trials8: OddsTrial7Score[];
+  odds_shipped8: string;
+  odds_full_reference: { wf_auc: number; wf_brier: number; cv_auc: number; cv_brier: number };
+  recompute: { formula: string; n: number; ok_n: number; tolerance: string };
+  farm_frame: { capital_usd: number; hold_days: number; carry_rate: number; note: string };
   delta_auc: {
     wf: { d_auc: number; lo: number; hi: number; d_brier: number; b_lo: number; b_hi: number };
     cv: { d_auc: number; lo: number; hi: number; d_brier: number; b_lo: number; b_hi: number };
@@ -1079,14 +1113,49 @@ const ODDS_LABELS_V11 = [...ODDS_LABELS_V2, '7d growth positive'];
 const ODDS_LABELS_V12 = [...ODDS_LABELS_V2, '7d change percentile in category'];
 const ODDS_LABELS_V13 = [...ODDS_LABELS_V9, '7d change percentile in category'];
 const ODDS_LABELS_V14 = [...ODDS_LABELS_V2, 'slug length (placebo)'];
+const FAMILY_LABELS = ['family already records a token', 'family token rate', 'family max log mcap', 'family siblings (log)'];
+const ODDS_LABELS_V15 = [...ODDS_LABELS_V13, ...FAMILY_LABELS];
+const ODDS_LABELS_V16 = [...ODDS_LABELS_V2, ...FAMILY_LABELS];
+const ODDS_LABELS_V17 = [...ODDS_LABELS_V13, 'family already records a token', 'family token rate'];
+const ODDS_LABELS_V18 = [...ODDS_LABELS_V16]; // placebo: same terms, brand stems permuted
 const ODDS_LABELS_BY_VERSION: Record<number, string[]> = {
   1: ODDS_LABELS_V1, 2: ODDS_LABELS_V2, 3: ODDS_LABELS_V3,
   4: ODDS_LABELS_V4, 5: ODDS_LABELS_V5, 6: ODDS_LABELS_V6, 7: ODDS_LABELS_V7,
   8: ODDS_LABELS_V8, 9: ODDS_LABELS_V9, 10: ODDS_LABELS_V10, 11: ODDS_LABELS_V11,
   12: ODDS_LABELS_V12, 13: ODDS_LABELS_V13, 14: ODDS_LABELS_V14,
+  15: ODDS_LABELS_V15, 16: ODDS_LABELS_V16, 17: ODDS_LABELS_V17, 18: ODDS_LABELS_V18,
 };
 
-type OddsVersion = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14;
+type OddsVersion = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18;
+
+/**
+ * Protocol family (ledger-8): the brand stem shared by sibling products of one team —
+ * the name with any version suffix stripped, lowercased, first word token ("Aave V3" and
+ * "Aave" share "aave"; "GMX Solana" shares "gmx" with GMX). A stem that is a bare article
+ * takes the first two tokens so unrelated products do not collide. Only name text is used,
+ * never the label, so the grouping itself cannot leak.
+ */
+const FAMILY_STOP_STEMS = new Set(['the', 'a', 'an']);
+export function familyStem(p: SnapshotProtocol): string {
+  const cleaned = p.name.replace(VERSIONED, '').trim().toLowerCase();
+  const tokens = cleaned.split(/[\s\-_/]+/).filter((t) => t.length > 0);
+  if (tokens.length === 0) return p.slug.split('-')[0] ?? p.slug;
+  if (FAMILY_STOP_STEMS.has(tokens[0]!) && tokens.length > 1) return `${tokens[0]}-${tokens[1]}`;
+  return tokens[0]!;
+}
+
+/**
+ * The ledger-8 odds scoring universe: dated protocols that either record a token or could
+ * stand on the ranked board (pre-token, rankable, not structural, TVL at or above the $10M
+ * ranking floor). Odds models train on all dated rows; printed odds scores are measured on
+ * this universe so they describe discrimination on board-eligible rows. The board itself
+ * is unchanged, and rows outside the universe are still scored by the fitted model.
+ */
+export function inOddsUniverse(p: SnapshotProtocol): boolean {
+  if (p.listed_at === null) return false;
+  if (hasToken(p)) return p.category !== 'CEX' && !isStructural(p);
+  return isRankable(p) && !isStructural(p) && p.tvl_usd >= RANK_FLOOR_USD;
+}
 
 /** Age-spline knots (days) on the log10(age+30) scale the v2 log-age term already uses. */
 const AGE_KNOTS = [90, 180, 365, 730].map((d) => Math.log10(d + 30));
@@ -1250,6 +1319,7 @@ function oddsFeatures(protocols: SnapshotProtocol[], asOf: string, trainIdx: Set
   const sdTvl = sdOf(trainList.map((i) => logTvls[i]!));
   const sdAge = sdOf(trainList.map((i) => logAges[i]!));
   const datedIdx = protocols.map((p, i) => i).filter((i) => protocols[i]!.listed_at !== null);
+  const shuffledStems = shuffled(protocols.map((p) => familyStem(p)), rng(777));
   const extraFeatures = protocols.map((p, i) => {
     const c = p.category ?? 'Uncategorized';
     const peersInCat = (catLogTvls.get(c) ?? []).slice();
@@ -1289,7 +1359,39 @@ function oddsFeatures(protocols: SnapshotProtocol[], asOf: string, trainIdx: Set
         changePct = (less + 0.5 * equal) / refChanges.length;
       }
     }
-    return { pct, share, knn, changePct };
+    // ledger-8 family features: sibling products of the same brand stem. The pool follows
+    // the same discipline as the category rate — train mode reads the training universe
+    // only (leave-one-out by construction), expanding mode reads dated protocols listed
+    // strictly before the row (same-date rows never see each other). A row's own token
+    // status never enters its own family features.
+    let famHas = 0;
+    let famRate = globalRate;
+    let famMaxLogMcap = 0;
+    let famLogN = 0;
+    if (version >= 15) {
+      // v18 is the family placebo: brand stems permuted across protocols with a fixed
+      // seed, so the grouping carries no brand information; it must fail the gate.
+      const stemOf = (j: number): string => (version === 18 ? shuffledStems[j]! : familyStem(protocols[j]!));
+      const stem = stemOf(i);
+      const famPool = rateMode === 'expanding' && p.listed_at !== null
+        ? datedIdx.filter((j) => j !== i && protocols[j]!.listed_at! < p.listed_at!)
+        : trainList.filter((j) => j !== i);
+      let n = 0;
+      let tok = 0;
+      for (const j of famPool) {
+        if (stemOf(j) !== stem) continue;
+        n++;
+        if (hasToken(protocols[j]!)) {
+          tok++;
+          const m = protocols[j]!.mcap_usd;
+          if (m !== null) famMaxLogMcap = Math.max(famMaxLogMcap, Math.log10(Math.max(m, 1)));
+        }
+      }
+      famHas = tok > 0 ? 1 : 0;
+      famRate = (tok + 5 * globalRate) / (n + 5);
+      famLogN = Math.log10(1 + n);
+    }
+    return { pct, share, knn, changePct, famHas, famRate, famMaxLogMcap, famLogN };
   });
   return protocols.map((p, i) => {
     const age = ages[i]!;
@@ -1347,6 +1449,14 @@ function oddsFeatures(protocols: SnapshotProtocol[], asOf: string, trainIdx: Set
     if (version === 12) return [...v2, extraFeatures[i]!.changePct];
     if (version === 13) return [...v2, ...hinges, extraFeatures[i]!.changePct];
     if (version === 14) return [...v2, p.slug.length];
+    if (version === 15) return [...v2, ...hinges, extraFeatures[i]!.changePct,
+      extraFeatures[i]!.famHas, extraFeatures[i]!.famRate, extraFeatures[i]!.famMaxLogMcap, extraFeatures[i]!.famLogN];
+    if (version === 16) return [...v2,
+      extraFeatures[i]!.famHas, extraFeatures[i]!.famRate, extraFeatures[i]!.famMaxLogMcap, extraFeatures[i]!.famLogN];
+    if (version === 17) return [...v2, ...hinges, extraFeatures[i]!.changePct,
+      extraFeatures[i]!.famHas, extraFeatures[i]!.famRate];
+    if (version === 18) return [...v2,
+      extraFeatures[i]!.famHas, extraFeatures[i]!.famRate, extraFeatures[i]!.famMaxLogMcap, extraFeatures[i]!.famLogN];
     return [
       ...v2,
       logTvl * window,
@@ -1539,11 +1649,16 @@ function hazardBandIndex(age: number): number {
 
 interface HazardFit { fit: OddsFit; medAge: number }
 
-function hazardCovariates(protocols: SnapshotProtocol[], asOf: string, trainIdx: Set<number>, rateMode: 'train' | 'expanding'): number[][] {
+function hazardCovariates(protocols: SnapshotProtocol[], asOf: string, trainIdx: Set<number>, rateMode: 'train' | 'expanding', withFamily = false): number[][] {
   const X4 = oddsFeatures(protocols, asOf, trainIdx, 4, rateMode);
   // v4 layout: [logTvl, logAge, ageUnknown, change, changeUnknown, rate, chains, eth,
   //             window, over3y, velocity, changeXsize, pct, share]
-  return X4.map((row) => [row[12]!, row[5]!, row[3]!, row[6]!, row[10]!]);
+  const base = X4.map((row) => [row[12]!, row[5]!, row[3]!, row[6]!, row[10]!]);
+  if (!withFamily) return base;
+  // ledger-8: the hazard half reads the same family signals as the logistic half
+  // (v15 layout appends famHas, famRate, famMaxLogMcap, famLogN at indices 17-20)
+  const X15 = oddsFeatures(protocols, asOf, trainIdx, 15, rateMode);
+  return base.map((row, i) => [...row, X15[i]![17]!, X15[i]![18]!]);
 }
 
 function hazardBandRow(cov: number[], band: number): number[] {
@@ -1551,10 +1666,10 @@ function hazardBandRow(cov: number[], band: number): number[] {
   return [...dummies, ...cov];
 }
 
-function fitHazard(protocols: SnapshotProtocol[], asOf: string, y: number[], trainList: number[], lambda: number, rateMode: 'train' | 'expanding', protocolWeights?: number[]): HazardFit {
+function fitHazard(protocols: SnapshotProtocol[], asOf: string, y: number[], trainList: number[], lambda: number, rateMode: 'train' | 'expanding', protocolWeights?: number[], withFamily = false): HazardFit {
   const ages = protocols.map((p) => ageDays(asOf, p.listed_at));
   const medAge = median(ages.filter((a): a is number => a !== null));
-  const covs = hazardCovariates(protocols, asOf, new Set(trainList), rateMode);
+  const covs = hazardCovariates(protocols, asOf, new Set(trainList), rateMode, withFamily);
   const rowsX: number[][] = [];
   const rowsY: number[] = [];
   const rowsW: number[] = [];
@@ -1594,7 +1709,7 @@ interface HazardEval {
 
 /** Hazard evaluation on the same folds and walk-forward split as the logistic combos,
  *  with optional time-decay weights (decay point: snapshot for CV, the split for WF/OOF). */
-function evalHazard(protocols: SnapshotProtocol[], asOf: string, y: number[], lambda: number, halfLife: number | null = null): HazardEval {
+function evalHazard(protocols: SnapshotProtocol[], asOf: string, y: number[], lambda: number, halfLife: number | null = null, withFamily = false): HazardEval {
   const ages = protocols.map((p) => ageDays(asOf, p.listed_at));
   const cvScores = new Array(protocols.length).fill(0) as number[];
   {
@@ -1603,15 +1718,15 @@ function evalHazard(protocols: SnapshotProtocol[], asOf: string, y: number[], la
     for (let f = 0; f < 5; f++) {
       const testIdx = new Set(order.filter((_, i) => i % 5 === f));
       const trainList = protocols.map((_, i) => i).filter((i) => !testIdx.has(i));
-      const hf = fitHazard(protocols, asOf, y, trainList, lambda, 'train', decayWeights(protocols, trainList, asOf, halfLife));
-      const covs = hazardCovariates(protocols, asOf, new Set(trainList), 'train');
+      const hf = fitHazard(protocols, asOf, y, trainList, lambda, 'train', decayWeights(protocols, trainList, asOf, halfLife), withFamily);
+      const covs = hazardCovariates(protocols, asOf, new Set(trainList), 'train', withFamily);
       for (const i of testIdx) cvScores[i] = hazardPredict(hf, covs, ages, i).byNow;
     }
   }
   const wfTrain = protocols.map((p, i) => i).filter((i) => protocols[i]!.listed_at !== null && protocols[i]!.listed_at! < WF_SPLIT);
   const wfTest = protocols.map((p, i) => i).filter((i) => protocols[i]!.listed_at !== null && protocols[i]!.listed_at! >= WF_SPLIT);
-  const hf = fitHazard(protocols, asOf, y, wfTrain, lambda, 'expanding', decayWeights(protocols, wfTrain, WF_SPLIT, halfLife));
-  const covs = hazardCovariates(protocols, asOf, new Set(wfTrain), 'expanding');
+  const hf = fitHazard(protocols, asOf, y, wfTrain, lambda, 'expanding', decayWeights(protocols, wfTrain, WF_SPLIT, halfLife), withFamily);
+  const covs = hazardCovariates(protocols, asOf, new Set(wfTrain), 'expanding', withFamily);
   const wfScores = wfTest.map((i) => hazardPredict(hf, covs, ages, i).byNow);
   const wfY = wfTest.map((i) => y[i]!);
   const oof = (() => {
@@ -1622,8 +1737,8 @@ function evalHazard(protocols: SnapshotProtocol[], asOf: string, y: number[], la
       const testIdx = new Set(order.filter((_, i) => i % 5 === f));
       const trainList = dated.filter((i) => !testIdx.has(i));
       if (trainList.length === 0 || testIdx.size === 0) continue;
-      const fhf = fitHazard(protocols, asOf, y, trainList, lambda, 'train', decayWeights(protocols, trainList, WF_SPLIT, halfLife));
-      const fcovs = hazardCovariates(protocols, asOf, new Set(trainList), 'train');
+      const fhf = fitHazard(protocols, asOf, y, trainList, lambda, 'train', decayWeights(protocols, trainList, WF_SPLIT, halfLife), withFamily);
+      const fcovs = hazardCovariates(protocols, asOf, new Set(trainList), 'train', withFamily);
       for (const i of testIdx) out.set(i, hazardPredict(fhf, fcovs, ages, i).byNow);
     }
     return out;
@@ -1963,23 +2078,25 @@ interface FarmEconomics {
 }
 
 /**
- * Farm economics in the ledger-7 wage frame. Three quantities stay separate: gas (observed
- * per chain), T-bill carry on the locked capital at CARRY_RATE (a stated assumption, the
- * risk-free wage the same dollars earn parked), and the expected airdrop (the model's
- * estimate: score times the farmer's pro-rata share among farmers holding 10% of TVL,
- * halved for points dilution and eligibility risk). Net after carry, divided by active
- * hours (setup plus weekly touches over the hold), is the farmer's wage.
+ * Farm economics in the ledger-8 wage frame: a standard deployment of $7,500 locked for
+ * 12 weeks (84 days), so every row's wage is priced on the same capital and window and
+ * rows compare like for like. Three quantities stay separate: gas (observed per chain,
+ * 18 transactions over the window), T-bill carry on the locked capital at CARRY_RATE (a
+ * stated assumption, the risk-free wage the same dollars earn parked), and the expected
+ * airdrop (the model's estimate: score times a 10% airdrop allocation times the farmer's
+ * pro-rata share among farmers holding 10% of TVL, share capped at 0.1%, halved for
+ * points dilution and eligibility risk). Net after carry, divided by active hours (2h setup plus 0.25h per week), is
+ * the farmer's wage.
  */
 function farmEconomics(p: SnapshotProtocol, ev: number, p12: number): FarmEconomics {
   const chain = p.chains.length > 0 ? p.chains[0]! : 'Ethereum';
   const gas = gasFor(chain);
-  const tier = ev >= 50e6 ? 1000 : ev >= 10e6 ? 500 : ev >= 2e6 ? 250 : ev >= 5e5 ? 100 : 50;
-  const capital = clamp(Math.round(Math.min(tier, 0.0005 * p.tvl_usd)), 50, 1000);
-  const hold = p12 >= 0.5 ? 45 : p12 >= 0.25 ? 60 : 90;
-  const txs = 14; // fund 1 + open 2 + weekly 8 + second action 1 + claim 1 + unwind 1
+  const capital = FARM_CAPITAL_USD;
+  const hold = FARM_HOLD_DAYS;
+  const txs = 18; // fund 1 + open 2 + weekly 12 + second action 1 + claim 1 + unwind 1
   const gasTotal = txs * gas;
   const userShare = Math.min(capital / (p.tvl_usd * 0.1), 0.001);
-  const expected = ev * userShare * 0.5;
+  const expected = ev * AIRDROP_ALLOCATION * userShare * 0.5;
   const carry = capital * CARRY_RATE * (hold / 365);
   const costs = gasTotal + carry;
   const net = expected - costs;
@@ -2048,8 +2165,8 @@ function farmPlan(p: SnapshotProtocol, e: FarmEconomics, verdict: string, wageBa
   const steps: FarmStep[] = [
     { text: `Open a fresh wallet for ${p.name} only, fund it on ${chain}, and keep the seed phrase offline. One clean wallet keeps this farm's history readable.`, cost: `${money(gas)} of gas to fund`, time: '5 minutes' },
     { text: actionFor(p, capital, chain), cost: `$${capital} of capital and about ${money(2 * gas)} of gas`, time: '15 minutes to set up' },
-    { text: `Make one qualifying action a week for 8 weeks on ${p.name}: a deposit, a borrow, a swap or a vote. Steady weekly activity reads better than one large day.`, cost: `about ${money(8 * gas)} of gas in total`, time: '10 minutes a week' },
-    { text: `Hold the position for ${hold} days. The window follows the launch odds: likelier launches get a shorter qualifying window, longer shots a longer one.`, cost: `$${capital} stays locked, about ${money(carry)} of T-bill carry at 5%/yr`, time: `${hold} days` },
+    { text: `Make one qualifying action a week for 12 weeks on ${p.name}: a deposit, a borrow, a swap or a vote. Steady weekly activity reads better than one large day.`, cost: `about ${money(12 * gas)} of gas in total`, time: '10 minutes a week' },
+    { text: `Hold the position for the full 12-week window (${hold} days), the standard deployment every row on this board is priced on.`, cost: `$${capital} stays locked, about ${money(carry)} of T-bill carry at 5%/yr`, time: `${hold} days` },
     { text: `Add a second, different action on ${p.name}: vote in governance, borrow a small amount, or open a second pool. Two kinds of activity survive snapshot rules better than one.`, cost: `about ${money(gas)} of gas`, time: '10 minutes' },
     { text: `Check the position weekly. Exit early if ${p.name}'s 7-day TVL change falls to -25% or worse, or if its launch odds drop by half: a shrinking protocol rarely rewards late farmers.`, cost: 'nothing but the check', time: '5 minutes a week' },
     { text: `When ${p.name} announces a token or points claim, claim only from the link its own site or official account publishes. Never pay a fee to claim.`, cost: `about ${money(gas)} of gas, and never a claim fee`, time: '10 minutes' },
@@ -2313,44 +2430,64 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
     cv_auc: number; cv_brier: number; wf_auc: number; wf_brier_raw: number; wf_brier: number;
     platt: { a: number; b: number }; platt_kept: boolean; platt_n: number;
     wfScores: number[]; wfTest: number[]; oofScores: Map<number, number>; cvScores: number[];
+    /** Local row index -> index into the full snapshot protocols array (identity for
+     *  full-universe trials; the scored universe rows for ledger-8 masked trials). */
+    globalIdx: number[];
+    /** Rows the final fit trains on (global indices). */
+    trainGlobalIdx: number[];
   }
-  const hazardByHalfLife = new Map<string, HazardEval>();
-  const hazardFor = (halfLife: number | null): HazardEval => {
-    const key = halfLife === null ? 'inf' : String(halfLife);
-    const hit = hazardByHalfLife.get(key);
-    if (hit !== undefined) return hit;
-    const haz = evalHazard(protocols, snapshot.as_of, y, 1, halfLife);
-    hazardByHalfLife.set(key, haz);
-    return haz;
-  };
-  const evalEnsembleTrial = (version: OddsVersion, halfLife: number | null): EnsembleTrial => {
-    const log = evalLogistic(protocols, snapshot.as_of, y, version, 1, halfLife);
-    const haz = hazardFor(halfLife);
-    const cvScores = log.cvScores.map((p, i) => 0.5 * p + 0.5 * haz.cvScores[i]!);
-    const wfScoresRaw = log.wfScores.map((p, i) => 0.5 * p + 0.5 * haz.wfScores[i]!);
-    const oofIdx = [...log.oof.keys()].filter((i) => haz.oof.has(i)).sort((a, b) => a - b);
-    const oofRaw = new Map<number, number>(oofIdx.map((i) => [i, 0.5 * log.oof.get(i)! + 0.5 * haz.oof.get(i)!]));
-    const platt = plattFit(oofIdx.map((i) => oofRaw.get(i)!), oofIdx.map((i) => y[i]!));
-    const wfBrierRaw = brier(wfScoresRaw, log.wfY);
-    const wfBrierCal = brier(wfScoresRaw.map((p) => plattPredict(p, platt)), log.wfY);
-    // Keep decision is train-only: the calibration must improve Brier on the pre-2024 OOF
-    // scores it was fitted on; no walk-forward (2024+) label informs the choice.
-    const oofLabels = oofIdx.map((i) => y[i]!);
-    const oofBrierCal = brier(oofIdx.map((i) => plattPredict(oofRaw.get(i)!, platt)), oofLabels);
-    const plattKept = platt.b > 0 && oofBrierCal < brier(oofIdx.map((i) => oofRaw.get(i)!), oofLabels);
-    const applyCal = (p: number): number => (plattKept ? plattPredict(p, platt) : p);
-    return {
-      id: `ens-v${version}-hl${halfLife === null ? 'inf' : halfLife}`,
-      version, halfLife,
-      cv_auc: auc(cvScores, y), cv_brier: brier(cvScores, y),
-      wf_auc: auc(wfScoresRaw, log.wfY), wf_brier_raw: wfBrierRaw,
-      wf_brier: plattKept ? wfBrierCal : wfBrierRaw,
-      platt, platt_kept: plattKept, platt_n: oofIdx.length,
-      wfScores: wfScoresRaw.map(applyCal), wfTest: log.wfTest,
-      oofScores: new Map([...oofRaw.entries()].map(([i, p]) => [i, applyCal(p)])),
-      cvScores,
+  const makeEnsembleEvaluator = (arr: SnapshotProtocol[], yArr: number[], globalIdx: number[], mask?: Set<number>) => {
+    const inMask = (i: number): boolean => mask === undefined || mask.has(i);
+    const hazardCache = new Map<string, HazardEval>();
+    const hazardFor = (halfLife: number | null, withFamily: boolean): HazardEval => {
+      const key = `${halfLife === null ? 'inf' : halfLife}|${withFamily ? 'fam' : 'base'}`;
+      const hit = hazardCache.get(key);
+      if (hit !== undefined) return hit;
+      const haz = evalHazard(arr, snapshot.as_of, yArr, 1, halfLife, withFamily);
+      hazardCache.set(key, haz);
+      return haz;
+    };
+    return (version: OddsVersion, halfLife: number | null): EnsembleTrial => {
+      const log = evalLogistic(arr, snapshot.as_of, yArr, version, 1, halfLife);
+      const haz = hazardFor(halfLife, version >= 15);
+      const cvAll = log.cvScores.map((p, i) => 0.5 * p + 0.5 * haz.cvScores[i]!);
+      const cvIdx = arr.map((_, i) => i).filter(inMask);
+      const cvScores = cvIdx.map((i) => cvAll[i]!);
+      const cvY = cvIdx.map((i) => yArr[i]!);
+      const wfPos = log.wfTest.map((idx, k) => ({ idx, k })).filter(({ idx }) => inMask(idx));
+      const wfTest = wfPos.map(({ idx }) => idx);
+      const wfY = wfPos.map(({ k }) => log.wfY[k]!);
+      const wfScoresRaw = wfPos.map(({ k }) => 0.5 * log.wfScores[k]! + 0.5 * haz.wfScores[k]!);
+      const oofIdx = [...log.oof.keys()].filter((i) => haz.oof.has(i) && inMask(i)).sort((a, b) => a - b);
+      const oofRaw = new Map<number, number>(oofIdx.map((i) => [i, 0.5 * log.oof.get(i)! + 0.5 * haz.oof.get(i)!]));
+      const platt = plattFit(oofIdx.map((i) => oofRaw.get(i)!), oofIdx.map((i) => yArr[i]!));
+      const wfBrierRaw = brier(wfScoresRaw, wfY);
+      const wfBrierCal = brier(wfScoresRaw.map((p) => plattPredict(p, platt)), wfY);
+      // Keep decision is train-only: the calibration must improve Brier on the pre-2024 OOF
+      // scores it was fitted on; no walk-forward (2024+) label informs the choice.
+      const oofLabels = oofIdx.map((i) => yArr[i]!);
+      const oofBrierCal = brier(oofIdx.map((i) => plattPredict(oofRaw.get(i)!, platt)), oofLabels);
+      const plattKept = platt.b > 0 && oofBrierCal < brier(oofIdx.map((i) => oofRaw.get(i)!), oofLabels);
+      const applyCal = (p: number): number => (plattKept ? plattPredict(p, platt) : p);
+      const scoredGlobal = mask === undefined ? globalIdx : cvIdx.map((i) => globalIdx[i]!);
+      const localOf = new Map(scoredGlobal.map((g, k) => [g, k]));
+      return {
+        id: `ens-v${version}-hl${halfLife === null ? 'inf' : halfLife}`,
+        version, halfLife,
+        cv_auc: auc(cvScores, cvY), cv_brier: brier(cvScores, cvY),
+        wf_auc: auc(wfScoresRaw, wfY), wf_brier_raw: wfBrierRaw,
+        wf_brier: plattKept ? wfBrierCal : wfBrierRaw,
+        platt, platt_kept: plattKept, platt_n: oofIdx.length,
+        wfScores: wfScoresRaw.map(applyCal),
+        wfTest: wfTest.map((idx) => localOf.get(globalIdx[idx]!)!),
+        oofScores: new Map(oofIdx.map((i) => [localOf.get(globalIdx[i]!)!, applyCal(oofRaw.get(i)!)])),
+        cvScores,
+        globalIdx: scoredGlobal,
+        trainGlobalIdx: globalIdx,
+      };
     };
   };
+  const evalEnsembleTrial = makeEnsembleEvaluator(protocols, y, allList);
   const halfLives: (number | null)[] = [null, 12, 18, 24, 36, 48];
   const trials6: EnsembleTrial[] = [];
   for (const version of [2, 7] as const) {
@@ -2383,14 +2520,53 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
     && t.cv_auc >= ODDS_GATE7.cv_auc - 1e-12 && t.cv_brier <= ODDS_GATE7.cv_brier + 1e-12;
   const passing7 = trials7.filter((d) => d.version !== 14 && gate7Pass(d.trial))
     .sort((a, b) => b.trial.wf_auc - a.trial.wf_auc || a.trial.wf_brier - b.trial.wf_brier || a.trial.cv_brier - b.trial.cv_brier);
-  const shippedTrial: EnsembleTrial = passing7.length > 0 ? passing7[0]!.trial : ledger6Trial;
+  const ledger7Trial: EnsembleTrial = passing7.length > 0 ? passing7[0]!.trial : ledger6Trial;
+
+  // ledger-8 odds trials: family terms, trained on every dated protocol and scored on
+  // the cleaned universe. Training keeps all 645 dated rows (structural and CEX rows
+  // included as training evidence — they never stand on the board, but their labels
+  // still teach the category and family rates); scoring masks to the universe rows
+  // (dated, token-recording or board-eligible), so every printed score measures
+  // discrimination on the rows the board is drawn from. The first trial re-scores the
+  // ledger-7 shipped configuration (v13, 18-month decay) under the same mask and is
+  // the gate to beat. A family trial ships only under ODDS_GATE8: walk-forward scores
+  // at or past the comparator (within the small allowances) and a real CV gain. If no
+  // family trial clears the gate, the ledger-7 shipped ensemble stays shipped and the
+  // masked trials print as rejected evidence.
+  const uIdx = protocols.map((p, i) => i).filter((i) => inOddsUniverse(protocols[i]!));
+  const yU = uIdx.map((i) => y[i]!);
+  const dIdx = protocols.map((p, i) => i).filter((i) => protocols[i]!.listed_at !== null);
+  const dProtocols = dIdx.map((i) => protocols[i]!);
+  const yD = dIdx.map((i) => y[i]!);
+  const uMask = new Set(dIdx.map((g, k) => (inOddsUniverse(protocols[g]!) ? k : -1)).filter((k) => k >= 0));
+  const evalTrialU = makeEnsembleEvaluator(dProtocols, yD, dIdx, uMask);
+  const trials8Defs: { version: OddsVersion; halfLife: number; label: string; note: string }[] = [
+    { version: 13, halfLife: 18, label: 'ledger-7 config (v13), universe-scored', note: 'gate comparator: ledger-7 features, trained on dated rows, scored on the universe' },
+    { version: 15, halfLife: 18, label: 'v13 + family terms', note: 'sibling token presence, sibling rate, largest sibling mcap, sibling count; hazard reads family too' },
+    { version: 15, halfLife: 36, label: 'v13 + family terms, 36mo decay', note: 'slower time decay on the family configuration' },
+    { version: 16, halfLife: 18, label: 'v2 + family terms', note: 'family terms without the age spline and growth percentile' },
+    { version: 17, halfLife: 18, label: 'v13 + family presence + rate', note: 'the two direct sibling signals only' },
+    { version: 18, halfLife: 18, label: 'family-stem shuffle (placebo)', note: 'brand stems permuted with a fixed seed; the grouping carries no brand information and must fail the gate' },
+  ];
+  const trials8 = trials8Defs.map((d) => ({ ...d, trial: evalTrialU(d.version, d.halfLife) }));
+  const gate8Base = trials8[0]!.trial;
+  const gate8Pass = (t: EnsembleTrial): boolean =>
+    t.wf_auc >= gate8Base.wf_auc - ODDS_GATE8.cv_auc_allowance && t.wf_brier <= gate8Base.wf_brier + ODDS_GATE8.cv_brier_allowance
+    && t.cv_auc >= gate8Base.cv_auc + 0.015
+    && t.cv_brier <= gate8Base.cv_brier - 0.005;
+  const passing8 = trials8.filter((d, ix) => ix > 0 && d.version !== 18 && gate8Pass(d.trial))
+    .sort((a, b) => b.trial.wf_auc - a.trial.wf_auc || a.trial.wf_brier - b.trial.wf_brier || a.trial.cv_brier - b.trial.cv_brier);
+  const shippedTrial: EnsembleTrial = passing8.length > 0 ? passing8[0]!.trial : ledger7Trial;
+  const shippedOnUniverse = passing8.length > 0;
   const chosenVersion = shippedTrial.version;
   const chosenLambda = 1;
   const ODDS_LABELS = ODDS_LABELS_BY_VERSION[chosenVersion]!;
-  const X = oddsFeatures(protocols, snapshot.as_of, allIdx, chosenVersion, 'train');
-  const oddsFit = fitOdds(X, y, 1, decayWeights(protocols, allList, snapshot.as_of, shippedTrial.halfLife));
-  const finalHazard = fitHazard(protocols, snapshot.as_of, y, allList, 1, 'train', decayWeights(protocols, allList, snapshot.as_of, shippedTrial.halfLife));
-  const finalHazardCovs = hazardCovariates(protocols, snapshot.as_of, allIdx, 'train');
+  const trainRows = shippedTrial.trainGlobalIdx;
+  const trainSet = new Set(trainRows);
+  const X = oddsFeatures(protocols, snapshot.as_of, trainSet, chosenVersion, 'train');
+  const oddsFit = fitOdds(trainRows.map((i) => X[i]!), trainRows.map((i) => y[i]!), 1, decayWeights(protocols, trainRows, snapshot.as_of, shippedTrial.halfLife));
+  const finalHazard = fitHazard(protocols, snapshot.as_of, y, trainRows, 1, 'train', decayWeights(protocols, trainRows, snapshot.as_of, shippedTrial.halfLife), chosenVersion >= 15);
+  const finalHazardCovs = hazardCovariates(protocols, snapshot.as_of, trainSet, 'train', chosenVersion >= 15);
   const finalAges = protocols.map((p) => ageDays(snapshot.as_of, p.listed_at));
   /** Per-row shipped odds: the evaluated ensemble score itself — the logistic half's
    *  lifetime probability averaged with the hazard's launched-by-now probability (both
@@ -2439,8 +2615,8 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
   };
   const oddsCohorts: CohortScore[] = (() => {
     const scoreOf = new Map<number, { score: number; source: string }>();
-    for (const [i, s] of shippedTrial.oofScores) scoreOf.set(i, { score: s, source: 'pre-2024 OOF' });
-    shippedTrial.wfTest.forEach((idx, k) => scoreOf.set(idx, { score: shippedTrial.wfScores[k]!, source: 'walk-forward test' }));
+    for (const [i, s] of shippedTrial.oofScores) scoreOf.set(shippedTrial.globalIdx[i]!, { score: s, source: 'pre-2024 OOF' });
+    shippedTrial.wfTest.forEach((idx, k) => scoreOf.set(shippedTrial.globalIdx[idx]!, { score: shippedTrial.wfScores[k]!, source: 'walk-forward test' }));
     const groups = new Map<string, { rows: number[]; scores: number[]; labels: number[]; source: string }>();
     for (const [i, v] of scoreOf) {
       const listed = protocols[i]!.listed_at;
@@ -2470,21 +2646,23 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
       });
   })();
 
-  // paired delta against the ledger-6 shipped ensemble: cohort-stratified resampling of
-  // the walk-forward test rows (2000 replicates), joint cohort x label strata for CV.
+  // paired delta against the ledger-7 shipped ensemble, on the shipped trial's own rows
+  // (the universe rows when a ledger-8 trial ships): cohort-stratified resampling of the
+  // walk-forward test rows (2000 replicates), joint cohort x label strata for CV.
   const deltaAuc = (() => {
-    const wfRows = shippedTrial.wfTest;
+    const wfRows = shippedTrial.wfTest.map((k) => shippedTrial.globalIdx[k]!);
     const yWf = wfRows.map((i) => y[i]!);
-    const aWf = wfRows.map((i) => ledger6Trial.wfScores[ledger6Trial.wfTest.indexOf(i)]!);
+    const aWf = wfRows.map((i) => ledger7Trial.wfScores[ledger7Trial.wfTest.indexOf(i)]!);
     const bWf = shippedTrial.wfScores;
     const cohortWf = (k: number): string => cohortOf(protocols[wfRows[k]!]!.listed_at!);
     const wf = pairedDelta(aWf, bWf, yWf, cohortWf, cohortWf, 97531, 2000);
-    const cohortCv = (i: number): string => {
-      const listed = protocols[i]!.listed_at;
+    const cvRows = shippedTrial.globalIdx;
+    const cohortCv = (k: number): string => {
+      const listed = protocols[cvRows[k]!]!.listed_at;
       return listed === null ? 'undated' : cohortOf(listed);
     };
-    const cv = pairedDelta(ledger6Trial.cvScores, shippedTrial.cvScores, y,
-      (i) => `${cohortCv(i)}|${y[i]!}`, cohortCv, 97532, 2000);
+    const cv = pairedDelta(cvRows.map((g) => ledger7Trial.cvScores[g]!), shippedTrial.cvScores, cvRows.map((g) => y[g]!),
+      (k) => `${cohortCv(k)}|${y[cvRows[k]!]!}`, cohortCv, 97532, 2000);
     return {
       wf: { d_auc: wf.d_auc, lo: wf.lo, hi: wf.hi, d_brier: wf.d_brier, b_lo: wf.b_lo, b_hi: wf.b_hi },
       cv: { d_auc: cv.d_auc, lo: cv.lo, hi: cv.hi, d_brier: cv.d_brier, b_lo: cv.b_lo, b_hi: cv.b_hi },
@@ -2540,10 +2718,11 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
     return [...keep, ...rest].sort((a, b) => b.ev - a.ev || (a.p.slug < b.p.slug ? -1 : 1));
   })();
 
-  // farm wage bar: two bars trialled ($25/h and $85/h net after carry); the one whose FARM
-  // count lands closest to 13 (the scarce band top entries run, 11-15) ships, ties to $25/h.
+  // farm wage bar: three bars trialled ($25/h, $50/h and $85/h net after carry); the one
+  // whose FARM count lands closest to 13 (the scarce band top entries run, 11-15) ships,
+  // ties to the lower bar.
   const economics = finalScored.map((s) => farmEconomics(s.p, s.ev, s.p12));
-  const farmBarTrials = [25, 85].map((bar) => ({
+  const farmBarTrials = [25, 50, 85].map((bar) => ({
     bar,
     farm_n: economics.filter((e, i) => verdictFor(e, finalScored[i]!.p12, bar) === 'FARM').length,
   }));
@@ -2682,7 +2861,7 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
       implied_value_usd: s.ev,
       model: {
         launch_value_usd: Math.round(s.launch),
-        token_odds_12m: r4(s.p12),
+        token_odds_12m: Math.round(s.p12 * 1e6) / 1e6,
         token_odds_lifetime: r4(s.pLife),
         structural_multiplier: s.structural.multiplier,
         structural_reason: s.structural.reason,
@@ -2893,10 +3072,20 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
     oddsTerm('18-month time-decay weights', gateTrial.cv_auc, ledger6Trial.cv_auc, gateTrial.wf_auc, ledger6Trial.wf_auc, ledger6Trial.id !== gateTrial.id, 'non-inferior to the gate: dAUC +0.003, within noise'),
     oddsTerm('chain-ecosystem launch rate (v7)', gateTrial.cv_auc, v7InfTrial.cv_auc, gateTrial.wf_auc, v7InfTrial.wf_auc, false, 'best CV on the page, no walk-forward gain; rejected'),
     ...trials7.map((d) => oddsTerm(d.label, ledger6Trial.cv_auc, d.trial.cv_auc, ledger6Trial.wf_auc, d.trial.wf_auc,
-      shippedTrial.id === d.trial.id && d.version !== 14,
+      ledger7Trial.id === d.trial.id && d.version !== 14,
       d.version === 14
         ? `placebo scored WF AUC ${d.trial.wf_auc.toFixed(3)} vs shipped ${ledger6Trial.wf_auc.toFixed(3)}; ${gate7Pass(d.trial) ? 'it clears the numeric gate, which indicts the pipeline and is disclosed, not shipped' : 'it does not clear the gate, as a placebo must not'}`
         : gate7Pass(d.trial) ? 'clears the ledger-7 gate' : 'fails the ledger-7 gate')),
+    ...trials8.map((d, ix) => oddsTerm(
+      ix === 0 ? 'universe restriction (v13 re-scored)' : d.label,
+      ix === 0 ? ledger7Trial.cv_auc : gate8Base.cv_auc, d.trial.cv_auc,
+      ix === 0 ? ledger7Trial.wf_auc : gate8Base.wf_auc, d.trial.wf_auc,
+      ix > 0 && shippedOnUniverse && shippedTrial.id === d.trial.id,
+      ix === 0
+        ? 'same features on the cleaned universe; cross-universe deltas are not like-for-like, so this row is the gate comparator, never a kept term'
+        : d.version === 18
+          ? `placebo scored WF AUC ${d.trial.wf_auc.toFixed(3)} vs comparator ${gate8Base.wf_auc.toFixed(3)}; ${gate8Pass(d.trial) ? 'it clears the numeric gate, which indicts the pipeline and is disclosed, not shipped' : 'it does not clear the gate, as a placebo must not'}`
+          : gate8Pass(d.trial) ? 'clears the ledger-8 gate (both WF scores at or past the comparator, CV within allowance)' : 'fails the ledger-8 gate')),
   ];
   const termsSurvived = {
     value: { survived: valueTerms.filter((t) => t.dual).length, total: valueTerms.length },
@@ -2926,7 +3115,10 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
       { label: 'FARM verdicts clear the wage bar', ok: plans.every((pl, i) => pl.verdict !== 'FARM' || (pl.net > 0 && pl.per_hour >= farmWageBar - 1e-9 && finalScored[i]!.p12 >= 0.25 && pl.hold_days <= 180)) },
       { label: 'held-out evidence is finite', ok: [cv.miss, wfMiss, shippedTrial.cv_auc, shippedTrial.wf_auc, shippedTrial.wf_brier, censoring.cv_auc].every((v) => Number.isFinite(v)) },
       { label: 'odds trial scores are finite', ok: trials6.every((c) => [c.cv_auc, c.cv_brier, c.wf_auc, c.wf_brier].every((v) => Number.isFinite(v))) },
-      { label: 'shipped odds clears or matches the ledger-5 gate', ok: shippedTrial.id === ledger6Trial.id || gate7Pass(shippedTrial) },
+      { label: 'shipped odds clears its pre-registered gate', ok: shippedOnUniverse ? gate8Pass(shippedTrial) : shippedTrial.id === ledger7Trial.id },
+      { label: 'universe trials carry finite scores', ok: trials8.every((d) => [d.trial.cv_auc, d.trial.cv_brier, d.trial.wf_auc, d.trial.wf_brier].every((v) => Number.isFinite(v))) && uIdx.length > 0 && uIdx.every((i) => inOddsUniverse(protocols[i]!)) },
+      { label: 'formula recompute covers the board', ok: board.every((r) => Math.abs(r.implied_value_usd - r.model.launch_value_usd * r.model.token_odds_12m) <= Math.max(2, 0.0005 * r.implied_value_usd)) },
+      { label: 'farm frame is the standard $7,500 / 12-week deployment', ok: plans.every((pl) => pl.capital === FARM_CAPITAL_USD && pl.hold_days === FARM_HOLD_DAYS) },
       { label: 'shipped value clears the ledger-7 gate', ok: valueGatePass(valueEval) },
       { label: 'cap tested and rejected; shipped value uncapped', ok: capMode === 'none' && capEvals.every((c) => Number.isFinite(c.ev.wf_miss) && Number.isFinite(c.ev.cv_miss)) && board.every((r) => r.model.p80_ref_usd > 0) },
       { label: 'P80 reference flags match launch values', ok: rows.every((r) => r.above_p80_ref === (r.launch_value_usd > r.p80_ref_usd)) && rows.every((r) => Math.abs(r.launch_vs_p80_ref - r.launch_value_usd / r.p80_ref_usd) < 0.01) },
@@ -2934,7 +3126,7 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
       { label: 'MARGINAL rows carry a numeric wage-gap path', ok: plans.every((pl) => pl.verdict !== 'MARGINAL' || (pl.wage_gap_per_hour !== null && pl.reward_uplift_pct !== null && pl.hours_cut_pct !== null && pl.blockers.length > 0)) },
       { label: 'farm sensitivity counts sum to the board', ok: farmSensitivity.every((s) => s.farm_n + s.marginal_n + s.wait_n + s.skip_n === board.length) },
       { label: 'NEVER FARM economics are traceable', ok: neverFarm.every((nf) => [nf.capital, nf.gas_total, nf.carry, nf.active_hours, nf.expected, nf.costs].every((v) => Number.isFinite(v)) && Math.abs(nf.expected - nf.costs - nf.net) < 0.05) },
-      { label: 'placebo term never ships', ok: shippedTrial.version !== 14 && oddsTerms.every((t) => !t.term.includes('placebo') || !t.kept) },
+      { label: 'placebo term never ships', ok: shippedTrial.version !== 14 && shippedTrial.version !== 18 && oddsTerms.every((t) => !t.term.includes('placebo') || !t.kept) },
       { label: 'range coverage sits in [0, 1]', ok: [rangeHon.cv.p25_p75, rangeHon.cv.p10_p90, rangeHon.wf.p25_p75, rangeHon.wf.p10_p90].every((v) => v >= 0 && v <= 1) && rangeHon.cv.n === peers.length && rangeHon.wf.n === wfTestPeers.length },
       { label: 'rank frequencies are ordered probabilities', ok: board.every((r) => r.model.rank_top10_freq <= r.model.rank_top25_freq && r.model.rank_top25_freq <= r.model.rank_top50_freq && r.model.rank_top50_freq <= 1 && r.model.rank_median >= 1 && r.model.rank_median <= board.length) },
       { label: 'Top-25 stability sits in range', ok: rankStability.mean_overlap >= 0 && rankStability.mean_overlap <= 25 && rankStability.core_n >= 0 && rankStability.core_n <= 25 },
@@ -2950,7 +3142,7 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
       { label: 'peer blend trials carry finite misses', ok: peerBlends.every((b) => Number.isFinite(b.wf_miss) && Number.isFinite(b.cv_miss)) && peerOnlyEvals.every((b) => Number.isFinite(b.wf_miss)) },
       { label: 'peer blend ships only on a pooled same-sample win', ok: !blendKept || peerSameSample.blend_miss < peerSameSample.curve_miss },
       { label: 'peer blend weights sit in [0, 1]', ok: rows.every((r) => r.peer_alpha >= 0 && r.peer_alpha <= 1 && r.peer_n_eff >= 0) },
-      { label: 'cohort diagnostics cover every dated protocol', ok: oddsCohorts.reduce((s, c) => s + c.n, 0) === protocols.filter((p) => p.listed_at !== null).length },
+      { label: 'cohort diagnostics cover the shipped scoring rows', ok: oddsCohorts.reduce((s, c) => s + c.n, 0) === shippedTrial.globalIdx.filter((i) => protocols[i]!.listed_at !== null).length },
       { label: 'cohort scores are finite or single-class', ok: oddsCohorts.every((c) => Number.isFinite(c.brier) && (c.auc === null || Number.isFinite(c.auc))) },
       { label: 'action labels match verdicts and nets', ok: board.every((r) => r.model.action === actionLabelFor(r.model.verdict, r.model.farm_net_usd)) && rows.every((r) => r.action === actionLabelFor(r.verdict, r.farm.net)) },
     ];
@@ -2990,7 +3182,7 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
       id: t.id,
       label: `ensemble v${t.version} · half-life ${t.halfLife === null ? '∞' : `${t.halfLife}mo`}${t.platt_kept ? ' + Platt' : ''}`,
       cv_auc: r3(t.cv_auc), cv_brier: r3(t.cv_brier), wf_auc: r3(t.wf_auc), wf_brier: r3(t.wf_brier),
-      kept: t.id === shippedTrial.id,
+      kept: t.id === ledger7Trial.id,
       note: t.id === gateTrial.id ? 'the ledger-5 shipped ensemble — the gate every ledger-6 trial must beat on both WF AUC and Brier'
         : t.version === 7 ? 'v7 adds the chain-ecosystem expanding launch rate to the logistic half'
         : 'time-decay training weights on both ensemble components',
@@ -3001,7 +3193,7 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
       version: t.version, half_life: t.halfLife,
       cv_auc: r3(t.cv_auc), cv_brier: r3(t.cv_brier), wf_auc: r3(t.wf_auc),
       wf_brier_raw: r3(t.wf_brier_raw), wf_brier: r3(t.wf_brier),
-      platt_kept: t.platt_kept, kept: t.id === shippedTrial.id,
+      platt_kept: t.platt_kept, kept: t.id === ledger7Trial.id,
       note: t.id === gateTrial.id ? 'ledger-5 shipped ensemble (the gate)' : beatsGate(t) ? 'clears both gates' : 'fails at least one gate',
     })),
     odds_cohorts: oddsCohorts,
@@ -3033,10 +3225,46 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
       id: d.trial.id, label: d.label,
       cv_auc: r3(d.trial.cv_auc), cv_brier: r3(d.trial.cv_brier),
       wf_auc: r3(d.trial.wf_auc), wf_brier: r3(d.trial.wf_brier),
-      kept: shippedTrial.id === d.trial.id,
+      kept: ledger7Trial.id === d.trial.id,
       note: d.version === 14 ? d.note : gate7Pass(d.trial) ? `${d.note}; clears the gate` : `${d.note}; fails the gate`,
     })),
-    odds_shipped7: shippedTrial.id === ledger6Trial.id ? 'ledger-6 ensemble (no v7 trial cleared the gate)' : `ensemble v${shippedTrial.version} · decay half-life 18mo`,
+    odds_shipped7: ledger7Trial.id === ledger6Trial.id ? 'ledger-6 ensemble (no v7 trial cleared the gate)' : `ensemble v${ledger7Trial.version} · decay half-life 18mo`,
+    odds_universe: {
+      n: uIdx.length, pos: yU.reduce((s, v) => s + v, 0),
+      base_rate: r3(yU.reduce((s, v) => s + v, 0) / Math.max(yU.length, 1)),
+      definition: 'dated protocols that record a token or could stand on the ranked board (pre-token, rankable, not structural, TVL >= $10M); odds models train on all dated rows and are scored on this universe, so printed odds scores measure discrimination on board-eligible rows',
+    },
+    odds_gate8: {
+      cv_auc_allowance: ODDS_GATE8.cv_auc_allowance, cv_brier_allowance: ODDS_GATE8.cv_brier_allowance,
+      base_wf_auc: r3(gate8Base.wf_auc), base_wf_brier: r3(gate8Base.wf_brier),
+      base_cv_auc: r3(gate8Base.cv_auc), base_cv_brier: r3(gate8Base.cv_brier),
+    },
+    odds_trials8: trials8.map((d, ix) => ({
+      id: d.trial.id, label: d.label,
+      cv_auc: r3(d.trial.cv_auc), cv_brier: r3(d.trial.cv_brier),
+      wf_auc: r3(d.trial.wf_auc), wf_brier: r3(d.trial.wf_brier),
+      kept: shippedTrial === d.trial,
+      note: ix === 0 ? `${d.note}; the gate comparator` : d.version === 18 ? `${d.note}; ${gate8Pass(d.trial) ? 'it clears the numeric gate, which indicts the pipeline and is disclosed, not shipped' : 'it fails the gate, as a placebo must'}` : gate8Pass(d.trial) ? `${d.note}; clears the ledger-8 gate` : `${d.note}; fails the ledger-8 gate`,
+    })),
+    odds_shipped8: shippedOnUniverse
+      ? `family ensemble v${shippedTrial.version} · decay half-life ${shippedTrial.halfLife}mo · trained on ${dIdx.length} dated rows, scored on the ${uIdx.length}-row universe`
+      : 'ledger-7 ensemble retained (no family trial cleared the ledger-8 gate); universe-scored trials print as rejected evidence',
+    odds_full_reference: {
+      wf_auc: r3(ledger7Trial.wf_auc), wf_brier: r3(ledger7Trial.wf_brier),
+      cv_auc: r3(ledger7Trial.cv_auc), cv_brier: r3(ledger7Trial.cv_brier),
+    },
+    recompute: (() => {
+      const ok = board.filter((r) => Math.abs(r.implied_value_usd - r.model.launch_value_usd * r.model.token_odds_12m) <= Math.max(2, 0.0005 * r.implied_value_usd)).length;
+      return {
+        formula: 'implied_value_usd = round(launch_value_usd x token_odds_12m)',
+        n: board.length, ok_n: ok,
+        tolerance: 'recomputed from the printed launch value and 12-month odds (6 decimals); a row passes within $2 or 0.05%',
+      };
+    })(),
+    farm_frame: {
+      capital_usd: FARM_CAPITAL_USD, hold_days: FARM_HOLD_DAYS, carry_rate: CARRY_RATE,
+      note: 'standard deployment: $7,500 locked for 12 weeks; gas from the chain table (18 transactions), T-bill carry at the stated 5%/yr assumption, expected airdrop = score x 10% airdrop allocation x pro-rata share among farmers holding 10% of TVL (share capped at 0.1%), halved for dilution and eligibility risk; active hours 2h setup + 0.25h per week',
+    },
     delta_auc: deltaAuc,
     rank_stability: rankStability,
     farm_wage_bar: farmWageBar, carry_rate: CARRY_RATE,

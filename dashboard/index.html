@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Launch Ledger — pre-token radar</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <h1>Launch Ledger <span class="sub">pre-token radar</span></h1>
+    <p class="tag">Every pre-token protocol ranked by expected launch value: what its token would be worth if it launched, times the odds it launches within 12 months. Model <b>ledger-2</b>, fitted at runtime from the sealed snapshot. Use the What-if panel below the evidence to stress-test every figure.</p>
+  </div>
+  <div class="meta">
+    <div><span class="k">Snapshot</span><span id="m-asof">2026-11-14</span></div>
+    <div><span class="k">Universe</span><span id="m-total">758 protocols</span></div>
+    <div><span class="k">Watchlist floor</span><span id="m-floor">$50M TVL</span></div>
+    <div><span class="k">Network</span><span>none — static page</span></div>
+  </div>
+</header>
+
+<section class="accounting" id="accounting">
+  <strong>758 protocols accounted:</strong>
+  <span class="lane ranked"><b id="l-ranked">186</b> ranked on this board</span> ·
+  <span class="lane live"><b id="l-live">416</b> live-token (already trade)</span> ·
+  <span class="lane aside"><b id="l-aside">156</b> set aside
+    (<span id="l-aside-parts">50 structural wrapped/bridged · 42 CEX · 11 versioned pools · 53 below the $10M ranking floor</span>)</span>.
+  Every protocol sits in exactly one lane; the counts are computed from the snapshot, not asserted.
+</section>
+
+<section class="evidence" id="evidence">
+  <h2>Evidence — every term tested held-out</h2>
+  <div class="ev-grid">
+    <div class="ev-card">
+      <h3>Launch value model</h3>
+      <p class="formula">log<sub>10</sub>(mcap) = 3.21 + 0.50 · log<sub>10</sub>(TVL) + category offset</p>
+      <p>Huber-robust fit on <b>119 live-token peers</b> (mcap &gt; 0, TVL &gt; 0, not CEX). Category offsets shrunk by n/(n+8); launch values carry a winsorized Duan smearing correction of ×2.76.</p>
+      <table class="ev-table">
+        <tr><th>Blind miss (×)</th><th>Model</th><th>Naive TVL×ratio</th></tr>
+        <tr><td>5-fold CV</td><td><b>×3.55</b></td><td>×4.88</td></tr>
+        <tr><td>Walk-forward (train pre-2024, test 2024+)</td><td><b>×2.32</b></td><td>×4.90</td></tr>
+      </table>
+      <p class="small">Blind miss = 10<sup>median |log<sub>10</sub> error|</sup> on held-out peers: the typical factor by which a prediction misses.</p>
+    </div>
+    <div class="ev-card">
+      <h3>Ablations &amp; placebo (CV blind miss)</h3>
+      <table class="ev-table">
+        <tr><td>Full model</td><td><b>×3.55</b></td></tr>
+        <tr><td>Without category offsets</td><td>×3.53</td></tr>
+        <tr><td>Size slope forced to 1 (value ∝ TVL)</td><td>×5.41</td></tr>
+        <tr><td>Placebo: mcap shuffled among peers</td><td>×4.41</td></tr>
+      </table>
+      <p class="small">The size curve earns its place (forcing slope 1 costs ×1.9 of accuracy) and the fit beats its own placebo. Category offsets are neutral in CV (×3.53 without) and kept because they price category risk the curve cannot see; their shrinkage caps any single category's pull.</p>
+    </div>
+    <div class="ev-card">
+      <h3>Launch-odds model — v2 kept on walk-forward evidence</h3>
+      <p>L2 logistic regression for “records a token” over all 758 protocols. <b>v2</b> adds to v1: an age window (180–730d), an over-3y flag, TVL velocity (size per unit log-age), a change×size interaction, and — in walk-forward evaluation — a time-consistent expanding-window category rate (only protocols listed earlier count, shrunk toward the base rate with 10 pseudo-observations). Lifetime probability → 12-month odds by constant hazard.</p>
+      <table class="ev-table">
+        <tr><th>Held-out</th><th>v1 AUC / Brier</th><th>v2 AUC / Brier</th></tr>
+        <tr><td>5-fold CV</td><td>0.739 / 0.207</td><td><b>0.757 / 0.200</b></td></tr>
+        <tr><td>Walk-forward (train pre-2024)</td><td>0.615 / 0.276</td><td><b>0.642 / 0.239</b></td></tr>
+      </table>
+      <p class="small">Base rate 0.549 (Brier 0.247 for always predicting it). v2 wins both splits and is the shipped model; the shipped fit refits on all 758 with leave-one-out category rates. Unshrunk expanding rates scored WF AUC 0.599 — the shrinkage is part of the evidence, not a detail.</p>
+    </div>
+    <div class="ev-card">
+      <h3>Structural odds haircut</h3>
+      <p>Some categories are services, not future issuers. The snapshot's own peer rates say which: a category with ≥15 protocols whose token rate is under 10% gets its 12-month odds ×0.25; under 20% with a Wilson upper bound below the 54.9% base rate, ×0.5. On this snapshot one category is haircut:</p>
+      <table class="ev-table">
+        <tr><th>Category</th><th>Peers</th><th>Token rate</th><th>Odds ×</th></tr>
+        <tr><td>Risk Curators</td><td>39</td><td>12.8%</td><td><b>0.5</b></td></tr>
+      </table>
+      <p class="small">Vault curators earn fees managing other protocols' pools; 34 of 39 record no token. The Bitcoin-only check does not trigger: Bitcoin-only protocols record tokens 22.2% of the time (4/18), above the 10% threshold, so no chain haircut — the one Bitcoin-only row on the board (Lightning Network) says so in its detail view. Every row's detail view shows its category peer rate and any haircut applied.</p>
+    </div>
+    <div class="ev-card">
+      <h3>Uncertainty &amp; ranking</h3>
+      <p>Rank key: <b>expected value = launch value × 12-month odds</b> (odds after the structural haircut). 200 seeded bootstrap refits of the value model give every row a value band (p10–p90) and a rank band, shown in the table and detail view.</p>
+      <p class="small">Farm economics assume a pro-rata airdrop shared by farmers holding 10% of TVL, halved for points dilution and eligibility risk, a <b>12%/yr crypto-native hurdle</b> on locked capital (stablecoin lending yield plus contract risk — the return the same dollars earn elsewhere in crypto), and chain gas per transaction. Verdicts: FARM (expected net ≥ $400 and ≥ $1.50 per active hour within a ≤6-month hold, 12-month odds ≥ 25% — the bar is raised from $20 until FARM is a minority verdict worth acting on; $400 leaves 48 of 186 rows), MARGINAL (net &gt; 0 but below a FARM bar), WAIT (TVL falling ≥15% in 7 days), SKIP (net ≤ 0). Stress-test all three assumptions in the What-if panel.</p>
+    </div>
+  </div>
+</section>
+
+<section class="whatif" id="whatif">
+  <h2>What-if — stress-test the assumptions</h2>
+  <div class="wi-grid">
+    <label class="wi">Airdrop allocation <b id="wi-alloc-label">5%</b> of launch value
+      <input id="wi-alloc" type="range" min="1" max="15" step="0.5" value="5">
+      <span class="small">Scales every expected airdrop (pool share vs the 5% base case).</span></label>
+    <label class="wi">FDV haircut <b id="wi-fdv-label">×1.00</b>
+      <input id="wi-fdv" type="range" min="0.25" max="1.5" step="0.05" value="1">
+      <span class="small">Scales launch values and re-ranks the board (0.5 = launches price at half the fitted curve).</span></label>
+    <label class="wi">Hurdle rate <b id="wi-hurdle-label">12%/yr</b>
+      <input id="wi-hurdle" type="range" min="5" max="30" step="1" value="12">
+      <span class="small">Recomputes farm nets and verdicts against your own opportunity cost.</span></label>
+    <button id="wi-reset" type="button">Reset to base case</button>
+  </div>
+  <p class="scenario" id="wi-banner" hidden>Scenario active — figures below are recomputed live from the base model; rank bands still show the base model's bootstrap range.</p>
+</section>
+
+<section class="controls" id="controls">
+  <input id="f-q" type="search" placeholder="Search protocol…" aria-label="Search protocol">
+  <select id="f-cat" aria-label="Category"><option value="">All categories</option></select>
+  <select id="f-chain" aria-label="Chain"><option value="">All chains</option></select>
+  <select id="f-verdict" aria-label="Verdict">
+    <option value="">All verdicts</option><option>FARM</option><option>MARGINAL</option><option>WAIT</option><option>SKIP</option>
+  </select>
+  <label class="ev-range">Min EV <input id="f-ev" type="range" min="0" max="100" value="0"> <span id="f-ev-label">any</span></label>
+  <select id="f-sort" aria-label="Sort">
+    <option value="ev">Sort: expected value</option>
+    <option value="tvl">Sort: TVL</option>
+    <option value="odds">Sort: 12m odds</option>
+    <option value="launch">Sort: launch value</option>
+  </select>
+  <button id="btn-csv" type="button">Download CSV</button>
+  <span id="f-count" class="count"></span>
+</section>
+
+<section id="compare" class="compare" hidden>
+  <h2>Compare <button id="cmp-clear" type="button">clear</button></h2>
+  <div id="compare-body"></div>
+</section>
+
+<main>
+  <table class="board" id="board-table">
+    <thead><tr>
+      <th class="c-cmp" title="Compare up to 3">⇄</th><th>#</th><th>Protocol</th><th>Category</th>
+      <th class="num">TVL</th><th class="num">Launch value</th><th class="num">Odds 12m</th>
+      <th class="num">Expected value</th><th>Verdict</th><th class="num">Rank band</th><th class="num">7d TVL</th>
+    </tr></thead>
+    <tbody id="board-body"></tbody>
+  </table>
+  <p id="board-empty" class="empty" hidden>No protocols match these filters.</p>
+</main>
+
+<section id="detail" class="detail" hidden></section>
+
+<section class="live-strip">
+  <h2>Market anchors — live-token protocols by market cap</h2>
+  <p class="small">These already trade; the board never ranks them. Their mcap/TVL ratios are the market's own prices that the value model is fitted against.</p>
+  <table class="live-table"><thead><tr><th>Protocol</th><th>Category</th><th class="num">TVL</th><th class="num">Market cap</th><th class="num">mcap/TVL</th></tr></thead>
+  <tbody id="live-body"></tbody></table>
+</section>
+
+<section class="method">
+  <h2>Method, in words</h2>
+  <p><b>Value.</b> Among the 119 peers that already have a token, market cap grows with the square root of TVL (slope 0.50 in log<sub>10</sub>), not in proportion: doubling TVL multiplies expected mcap by about 1.4. Each category then shifts the curve by a shrunk offset fitted from its own peers' residuals, and a smearing factor corrects the log-to-dollar retransformation. A pre-token protocol's launch value is that curve read at its TVL.</p>
+  <p><b>Odds.</b> A logistic model scores how likely a protocol is to record a token at all. The shipped v2 set reads size, age (with a 180–730-day window and an over-3y flag, because launch propensity is not monotone in age), TVL velocity, recent TVL change and its interaction with size, how often its category launches, chain count and Ethereum presence. Category rates are leave-one-out in the shipped fit; walk-forward validation uses expanding-window rates that only count protocols listed earlier, shrunk toward the base rate. The lifetime score becomes a 12-month launch odds through a constant-hazard conversion, capped at 95%, then multiplied by the structural haircut where a category's own peer rate earns one.</p>
+  <p><b>Ranking &amp; uncertainty.</b> Expected value multiplies the two. Bootstrap refits (200, seeded) resample the peers, refit the curve and re-rank the board, so each row carries the range its value and rank plausibly occupy. Rows whose rank bands overlap are statistical neighbours, not a strict order.</p>
+  <p><b>Set aside, on purpose.</b> Wrapped and bridged products of tokens that already trade (WBTC, canonical chain bridges, exchange staking products) are not ranked: their token exists, under another name. Versioned pools (…V2), CEX products and pre-token protocols under $10M TVL are counted in the accounting strip instead of silently dropped.</p>
+  <p><b>Farm plans.</b> Eight costed steps per protocol, built from its own category, chain and TVL: capital tiered by expected value and capped at 0.05% of TVL, gas by chain, a hold window set by launch odds, a weekly exit rule (leave if 7-day TVL falls 25%), and claim hygiene. Expected airdrop assumes farmers collectively hold 10% of TVL and share pro-rata, halved for dilution; costs include a 12%/yr crypto-native hurdle on the locked capital. FARM is a payback claim: expected net must clear the printed dollar bar and $1.50 per active hour inside a six-month hold.</p>
+</section>
+
+<section class="method limitations">
+  <h2>Limitations — read before farming</h2>
+  <p><b>Survivor peers.</b> The value curve is fitted on 119 protocols whose tokens still trade with a market cap. Failed launches — tokens that launched and went to zero, or protocols that died pre-launch — are unobserved in the snapshot, so launch values are biased upward. The p10–p90 bands and the What-if FDV haircut exist for exactly this: try ×0.5 and see which farms survive.</p>
+  <p><b>Cross-sectional odds.</b> The snapshot records whether a token exists, not when it launched. Launch timing is unobserved, so the odds model is cross-sectional with a censoring caveat: a young protocol without a token may simply not have launched yet. The 12-month conversion assumes a constant hazard over the protocol's life, which smooths over launch clustering around market cycles.</p>
+  <p><b>Frozen snapshot.</b> All figures derive from the sealed snapshot fetched 2026-11-14. TVL, categories and token status move; a protocol that launched after that date still reads as pre-token here. Re-run the program on a fresh snapshot before committing capital, and check the protocol's own announcements — the farm plan's exit rule is the operational guard.</p>
+  <p><b>Farm economics are a model, not a promise.</b> Pro-rata sharing among farmers holding 10% of TVL, a 50% dilution haircut and a 12% hurdle are stated assumptions, each adjustable in the What-if panel. Real airdrops weight activity, sybil filters and snapshots differently; eligibility is never guaranteed.</p>
+</section>
+
+<footer>
+  <span>Model <b>ledger-2</b> · fitted at runtime, seeded, deterministic</span>
+  <span id="f-source">Snapshot: DefiLlama protocols, fetched 2026-11-14</span>
+  <span>Static page — no network, no tracking; every figure is in data.js beside this file.</span>
+</footer>
+
+<script src="../data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

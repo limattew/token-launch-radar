@@ -37,6 +37,23 @@
     D.lanes.aside_versioned + ' versioned pools · ' + D.lanes.aside_below_floor + ' below the $10M ranking floor';
   $('f-source').textContent = 'Snapshot: ' + D.source;
 
+  // cover strip + evidence figures from the computed evidence (static HTML is the no-JS fallback)
+  var E = D.evidence;
+  var x3 = function (n) { return '×' + Number(n).toFixed(3); };
+  var n3 = function (n) { return Number(n).toFixed(3); };
+  $('c-total').textContent = D.lanes.total;
+  $('c-wf-miss').textContent = x3(E.wf_miss);
+  $('c-wf-base').textContent = x3(E.wf_baseline_miss);
+  $('c-wf-auc').textContent = n3(E.odds_wf_auc);
+  $('c-wf-brier').textContent = n3(E.odds_wf_brier);
+  $('c-checks').textContent = E.self_checks.passed + '/' + E.self_checks.total;
+  $('ev-formula').textContent = E.value_formula;
+  $('ev-tier1').textContent = E.tier1_n;
+  $('ev-tier2').textContent = E.tier2_n;
+  $('ev-thin').textContent = E.chain_thin_n;
+  $('ev-farmbar').textContent = E.farm_net_bar;
+  $('ev-checks').textContent = E.self_checks.passed + '/' + E.self_checks.total;
+
   var state = { q: '', cat: '', chain: '', verdict: '', minEv: 0, sort: 'ev', selected: null, compare: [] };
 
   // What-if scenario: recomputes EV, farm nets, verdicts and ranks live from data.js fields.

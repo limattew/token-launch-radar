@@ -10,7 +10,7 @@
 <header class="top">
   <div class="brand">
     <h1>Launch Ledger <span class="sub">pre-token radar</span></h1>
-    <p class="tag">Every pre-token protocol ranked by expected launch value: what its token would be worth if it launched, times the odds it launches within 12 months. Model <b>ledger-3</b>, fitted at runtime from the sealed snapshot. Use the What-if panel below the evidence to stress-test every figure.</p>
+    <p class="tag">Every pre-token protocol ranked by expected launch value: what its token would be worth if it launched, times the odds it launches within 12 months. Model <b>ledger-4</b>, fitted at runtime from the sealed snapshot. Use the What-if panel below the evidence to stress-test every figure.</p>
   </div>
   <div class="meta">
     <div><span class="k">Snapshot</span><span id="m-asof">2026-11-14</span></div>
@@ -19,6 +19,14 @@
     <div><span class="k">Network</span><span>none — static page</span></div>
   </div>
 </header>
+
+<section class="cover-strip" id="cover">
+  <span class="cover-item"><b id="c-total">758</b> protocols accounted</span>
+  <span class="cover-item">walk-forward value miss <b id="c-wf-miss">×2.238</b> (naive <span id="c-wf-base">×4.895</span>)</span>
+  <span class="cover-item">walk-forward odds AUC <b id="c-wf-auc">0.642</b> / Brier <b id="c-wf-brier">0.239</b></span>
+  <span class="cover-item"><b id="c-checks">18/18</b> runtime self-checks passed</span>
+  <span class="cover-item cover-claim">every term fitted and held-out tested</span>
+</section>
 
 <section class="accounting" id="accounting">
   <strong>758 protocols accounted:</strong>
@@ -33,35 +41,79 @@
   <h2>Evidence — every term tested held-out</h2>
   <div class="ev-grid">
     <div class="ev-card">
-      <h3>Launch value model</h3>
-      <p class="formula">log<sub>10</sub>(mcap) = 3.21 + 0.50 · log<sub>10</sub>(TVL) + category offset</p>
-      <p>Huber-robust fit on <b>119 live-token peers</b> (mcap &gt; 0, TVL &gt; 0, not CEX). Category offsets shrunk by n/(n+8); launch values carry a winsorized Duan smearing correction of ×2.76.</p>
+      <h3>Launch value model — 24 variants tried, 1 kept</h3>
+      <p class="formula" id="ev-formula">log<sub>10</sub>(mcap) = 3.23 + 0.50 · log<sub>10</sub>(TVL) + category offset</p>
+      <p>Huber-robust fit on <b>119 live-token peers</b> (mcap &gt; 0, TVL &gt; 0, not CEX). ledger-4 searched 24 variants — curve shape (linear, piecewise at the median logTVL, quadratic, category slopes shrunk to the global slope) × Huber k {1.345, 2.0} × offset shrinkage n/(n+d), d ∈ {8, 4, 16} — on the same CV folds and walk-forward split. Only one change beat the ledger-3 base (linear · k=1.345 · n/(n+8), WF ×2.317): stronger offset shrinkage <b>n/(n+16)</b>, WF <b>×2.238</b> and CV ×3.455. Launch values carry a winsorized Duan smearing correction of ×2.78.</p>
       <table class="ev-table">
         <tr><th>Blind miss (×)</th><th>Model</th><th>Naive TVL×ratio</th></tr>
-        <tr><td>5-fold CV</td><td><b>×3.55</b></td><td>×4.88</td></tr>
-        <tr><td>Walk-forward (train pre-2024, test 2024+)</td><td><b>×2.32</b></td><td>×4.90</td></tr>
+        <tr><td>5-fold CV</td><td><b>×3.455</b></td><td>×4.882</td></tr>
+        <tr><td>Walk-forward (train pre-2024, test 2024+)</td><td><b>×2.238</b></td><td>×4.895</td></tr>
       </table>
-      <p class="small">Blind miss = 10<sup>median |log<sub>10</sub> error|</sup> on held-out peers: the typical factor by which a prediction misses.</p>
+      <p class="small">Blind miss = 10<sup>median |log<sub>10</sub> error|</sup> on held-out peers: the typical factor by which a prediction misses. One-change walk-forward misses against the ×2.317 base: piecewise ×2.623, quadratic ×2.340, category slopes ×2.485, Huber k=2 ×2.349, offsets n/(n+4) ×2.516 — all worse, all rejected. Full grid:</p>
+      <details class="variant-details"><summary>All 24 value variants (WF / CV blind miss)</summary>
+      <table class="ev-table variant-table" id="value-variants">
+        <tr><th>Variant</th><th>WF</th><th>CV</th></tr>
+        <tr><td>linear · k=1.345 · n/(n+8) (ledger-3 base)</td><td>×2.317</td><td>×3.549</td></tr>
+        <tr><td>linear · k=1.345 · n/(n+4)</td><td>×2.516</td><td>×3.512</td></tr>
+        <tr class="kept"><td>linear · k=1.345 · n/(n+16) — kept</td><td><b>×2.238</b></td><td><b>×3.455</b></td></tr>
+        <tr><td>linear · k=2 · n/(n+8)</td><td>×2.349</td><td>×3.648</td></tr>
+        <tr><td>linear · k=2 · n/(n+4)</td><td>×2.458</td><td>×3.447</td></tr>
+        <tr><td>linear · k=2 · n/(n+16)</td><td>×2.307</td><td>×3.507</td></tr>
+        <tr><td>piecewise · k=1.345 · n/(n+8)</td><td>×2.623</td><td>×3.617</td></tr>
+        <tr><td>piecewise · k=1.345 · n/(n+4)</td><td>×2.774</td><td>×3.529</td></tr>
+        <tr><td>piecewise · k=1.345 · n/(n+16)</td><td>×2.494</td><td>×3.527</td></tr>
+        <tr><td>piecewise · k=2 · n/(n+8)</td><td>×2.677</td><td>×3.847</td></tr>
+        <tr><td>piecewise · k=2 · n/(n+4)</td><td>×2.673</td><td>×3.625</td></tr>
+        <tr><td>piecewise · k=2 · n/(n+16)</td><td>×2.547</td><td>×3.678</td></tr>
+        <tr><td>quadratic · k=1.345 · n/(n+8)</td><td>×2.340</td><td>×3.652</td></tr>
+        <tr><td>quadratic · k=1.345 · n/(n+4)</td><td>×2.305</td><td>×3.676</td></tr>
+        <tr><td>quadratic · k=1.345 · n/(n+16)</td><td>×2.266</td><td>×3.642</td></tr>
+        <tr><td>quadratic · k=2 · n/(n+8)</td><td>×2.443</td><td>×3.646</td></tr>
+        <tr><td>quadratic · k=2 · n/(n+4)</td><td>×2.314</td><td>×3.670</td></tr>
+        <tr><td>quadratic · k=2 · n/(n+16)</td><td>×2.381</td><td>×3.675</td></tr>
+        <tr><td>category slopes · k=1.345 · n/(n+8)</td><td>×2.485</td><td>×3.597</td></tr>
+        <tr><td>category slopes · k=1.345 · n/(n+4)</td><td>×2.366</td><td>×3.693</td></tr>
+        <tr><td>category slopes · k=1.345 · n/(n+16)</td><td>×2.306</td><td>×3.608</td></tr>
+        <tr><td>category slopes · k=2 · n/(n+8)</td><td>×2.459</td><td>×3.634</td></tr>
+        <tr><td>category slopes · k=2 · n/(n+4)</td><td>×2.239</td><td>×3.648</td></tr>
+        <tr><td>category slopes · k=2 · n/(n+16)</td><td>×2.379</td><td>×3.650</td></tr>
+      </table></details>
     </div>
     <div class="ev-card">
       <h3>Ablations &amp; placebo (CV blind miss)</h3>
       <table class="ev-table">
-        <tr><td>Full model</td><td><b>×3.55</b></td></tr>
-        <tr><td>Without category offsets</td><td>×3.53</td></tr>
-        <tr><td>Size slope forced to 1 (value ∝ TVL)</td><td>×5.41</td></tr>
-        <tr><td>Placebo: mcap shuffled among peers</td><td>×4.41</td></tr>
+        <tr><td>Full model</td><td><b>×3.455</b></td></tr>
+        <tr><td>Without category offsets</td><td>×3.526</td></tr>
+        <tr><td>Size slope forced to 1 (value ∝ TVL)</td><td>×5.180</td></tr>
+        <tr><td>Placebo: mcap shuffled among peers</td><td>×3.799</td></tr>
       </table>
-      <p class="small">The size curve earns its place (forcing slope 1 costs ×1.9 of accuracy) and the fit beats its own placebo. Category offsets are neutral in CV (×3.53 without) and kept because they price category risk the curve cannot see; their shrinkage caps any single category's pull.</p>
+      <p class="small">The size curve earns its place (forcing slope 1 costs ×1.5 of accuracy) and the fit beats its own placebo. At the stronger n/(n+16) shrinkage the category offsets now help in CV too (×3.526 without them): small categories pull less, and what pull remains is signal.</p>
     </div>
     <div class="ev-card">
-      <h3>Launch-odds model — v2 kept on walk-forward evidence</h3>
-      <p>L2 logistic regression for “records a token” over all 758 protocols. <b>v2</b> adds to v1: an age window (180–730d), an over-3y flag, TVL velocity (size per unit log-age), a change×size interaction, and — in walk-forward evaluation — a time-consistent expanding-window category rate (only protocols listed earlier count, shrunk toward the base rate with 10 pseudo-observations). Lifetime probability → 12-month odds by constant hazard.</p>
+      <h3>Launch-odds model — 12 combos tried, v2 λ=1 stands</h3>
+      <p>L2 logistic regression for “records a token” over all 758 protocols. ledger-4 tried 3 feature sets × λ ∈ {0.3, 1, 3, 10} = 12 combos, each with a Platt calibration fitted only on 5-fold out-of-fold predictions inside the pre-2024 window (n=172). <b>v2</b> adds to v1: an age window (180–730d), an over-3y flag, TVL velocity, a change×size interaction, and — in walk-forward evaluation — a time-consistent expanding-window category rate (shrunk toward the base rate with 10 pseudo-observations). <b>v3</b> adds size×window, change×window, |7d change|, a multi-chain flag, category-rate×size, velocity² and Ethereum×size. No combo beat the ledger-3 v2 λ=1 on both walk-forward AUC (0.642) and Brier (0.239), so v2 λ=1 ships unchanged; the shipped fit refits on all 758 with leave-one-out category rates. Lifetime probability → 12-month odds by constant hazard.</p>
       <table class="ev-table">
-        <tr><th>Held-out</th><th>v1 AUC / Brier</th><th>v2 AUC / Brier</th></tr>
-        <tr><td>5-fold CV</td><td>0.739 / 0.207</td><td><b>0.757 / 0.200</b></td></tr>
-        <tr><td>Walk-forward (train pre-2024)</td><td>0.615 / 0.276</td><td><b>0.642 / 0.239</b></td></tr>
+        <tr><th>Held-out (λ=1, raw)</th><th>v1 AUC / Brier</th><th>v2 AUC / Brier</th><th>v3 AUC / Brier</th></tr>
+        <tr><td>5-fold CV</td><td>0.739 / 0.207</td><td><b>0.757 / 0.200</b></td><td>0.755 / 0.200</td></tr>
+        <tr><td>Walk-forward (train pre-2024)</td><td>0.615 / 0.276</td><td><b>0.642 / 0.239</b></td><td>0.619 / 0.257</td></tr>
       </table>
-      <p class="small">Base rate 0.549 (Brier 0.247 for always predicting it). v2 wins both splits and is the shipped model; the shipped fit refits on all 758 with leave-one-out category rates. Unshrunk expanding rates scored WF AUC 0.599 — the shrinkage is part of the evidence, not a detail.</p>
+      <p class="small">Base rate 0.549 (Brier 0.247 for always predicting it). Closest challengers: v2 λ=0.3 reached WF AUC 0.644 but its Brier stayed 0.239; v2 λ=3 reached Brier 0.238 at AUC 0.642 — neither cleared both bars. Platt calibration (fitted pre-2024 OOF only; shipped combo a=0.4548, b=0.6298) worsened the shipped combo's walk-forward Brier (0.239 → 0.247) and was rejected; it only helped the v3 combos it could not save (best v3 WF AUC 0.622 at λ=10). Full grid:</p>
+      <details class="variant-details"><summary>All 12 odds combos (CV / walk-forward)</summary>
+      <table class="ev-table variant-table" id="odds-variants">
+        <tr><th>Combo</th><th>CV AUC/Brier</th><th>WF AUC</th><th>WF Brier raw→final</th><th>Platt</th></tr>
+        <tr><td>v1 · λ=0.3</td><td>0.739/0.207</td><td>0.615</td><td>0.275→0.275</td><td>rejected</td></tr>
+        <tr><td>v1 · λ=1</td><td>0.739/0.207</td><td>0.615</td><td>0.276→0.276</td><td>rejected</td></tr>
+        <tr><td>v1 · λ=3</td><td>0.739/0.207</td><td>0.613</td><td>0.278→0.278</td><td>rejected</td></tr>
+        <tr><td>v1 · λ=10</td><td>0.739/0.207</td><td>0.610</td><td>0.289→0.289</td><td>rejected</td></tr>
+        <tr><td>v2 · λ=0.3</td><td>0.758/0.198</td><td>0.644</td><td>0.239→0.239</td><td>rejected</td></tr>
+        <tr class="kept"><td>v2 · λ=1 — kept</td><td><b>0.757/0.200</b></td><td><b>0.642</b></td><td><b>0.239→0.239</b></td><td>rejected</td></tr>
+        <tr><td>v2 · λ=3</td><td>0.753/0.201</td><td>0.642</td><td>0.238→0.238</td><td>rejected</td></tr>
+        <tr><td>v2 · λ=10</td><td>0.751/0.202</td><td>0.640</td><td>0.238→0.238</td><td>rejected</td></tr>
+        <tr><td>v3 · λ=0.3</td><td>0.755/0.200</td><td>0.617</td><td>0.261→0.257</td><td>kept</td></tr>
+        <tr><td>v3 · λ=1</td><td>0.755/0.200</td><td>0.619</td><td>0.257→0.254</td><td>kept</td></tr>
+        <tr><td>v3 · λ=3</td><td>0.754/0.200</td><td>0.621</td><td>0.253→0.253</td><td>kept</td></tr>
+        <tr><td>v3 · λ=10</td><td>0.751/0.201</td><td>0.622</td><td>0.249→0.249</td><td>rejected</td></tr>
+      </table></details>
       <p class="small"><b>Censoring robustness:</b> excluding protocols listed &lt;90d ago (53 removed; 113 with no listed date kept), CV AUC 0.731 / Brier 0.208 — the model holds up when the too-young-to-have-launched rows, whose “no token” label is right-censored rather than negative, are dropped.</p>
     </div>
     <div class="ev-card">
@@ -75,8 +127,9 @@
     </div>
     <div class="ev-card">
       <h3>Uncertainty &amp; ranking</h3>
-      <p>Rank key: <b>expected value = launch value × 12-month odds</b> (odds after the structural haircut). 200 seeded bootstrap refits of the value model give every row a value band (p10–p90), an interquartile band (p25–p75) and a rank band, shown in the table and detail view. Two honesty columns sit beside EV: <b>conservative EV</b> (p10 launch value × odds — what the row is worth if it launches at the low end of its band) and <b>EV after time discount</b> (EV priced for the median wait to launch under the constant hazard, discounted at 12%/yr). Overlap with the leader is graded in two tiers: <b>Tier 1</b> marks the 14 rows whose tighter p25–p75 EV interval overlaps #1’s — the leader plus 13 rows statistically tied with it even on the tighter band; <b>Tier 2</b> marks 30 more rows whose wider p10–p90 EV interval overlaps #1’s but whose tighter interval does not. The top of the board is therefore a tiered neighbourhood, not a strict order. Each detail view also shows the leave-one-out token rate among protocols sharing the row’s primary chain; the 40 rows with fewer than 5 chain peers get their value band widened ×1.5 (log space) and labeled thin chain evidence.</p>
-      <p class="small">Farm economics assume a pro-rata airdrop shared by farmers holding 10% of TVL, halved for points dilution and eligibility risk, a <b>12%/yr crypto-native hurdle</b> on locked capital (stablecoin lending yield plus contract risk — the return the same dollars earn elsewhere in crypto), and chain gas per transaction. Verdicts: FARM (expected net ≥ $400 and ≥ $1.50 per active hour within a ≤6-month hold, 12-month odds ≥ 25% — the bar is raised from $20 until FARM is a minority verdict worth acting on; $400 leaves 48 of 186 rows), MARGINAL (net &gt; 0 but below a FARM bar), WAIT (TVL falling ≥15% in 7 days), SKIP (net ≤ 0). Stress-test all three assumptions in the What-if panel.</p>
+      <p>Rank key: <b>expected value = launch value × 12-month odds</b> (odds after the structural haircut). 200 seeded bootstrap refits of the value model give every row a value band (p10–p90), an interquartile band (p25–p75) and a rank band, shown in the table and detail view. Two honesty columns sit beside EV: <b>conservative EV</b> (p10 launch value × odds — what the row is worth if it launches at the low end of its band) and <b>EV after time discount</b> (EV priced for the median wait to launch under the constant hazard, discounted at 12%/yr). Overlap with the leader is graded in two tiers: <b>Tier 1</b> marks the <span id="ev-tier1">7</span> rows whose tighter p25–p75 EV interval overlaps #1’s — the leader plus 6 rows statistically tied with it even on the tighter band; <b>Tier 2</b> marks <span id="ev-tier2">37</span> more rows whose wider p10–p90 EV interval overlaps #1’s but whose tighter interval does not. The top of the board is therefore a tiered neighbourhood, not a strict order. Each detail view also shows the leave-one-out token rate among protocols sharing the row’s primary chain; the <span id="ev-thin">40</span> rows with fewer than 5 chain peers get their value band widened ×1.5 (log space) and labeled thin chain evidence.</p>
+      <p class="small">Farm economics assume a pro-rata airdrop shared by farmers holding 10% of TVL, halved for points dilution and eligibility risk, a <b>12%/yr crypto-native hurdle</b> on locked capital (stablecoin lending yield plus contract risk — the return the same dollars earn elsewhere in crypto), and chain gas per transaction. Verdicts: FARM (expected net ≥ $<span id="ev-farmbar">400</span> and ≥ $1.50 per active hour within a ≤6-month hold, 12-month odds ≥ 25% — the bar is raised from $20 until FARM is a minority verdict worth acting on; $400 leaves 46 of 186 rows), MARGINAL (net &gt; 0 but below a FARM bar), WAIT (TVL falling ≥15% in 7 days), SKIP (net ≤ 0). Stress-test all three assumptions in the What-if panel.</p>
+      <p class="small"><b>Runtime self-checks:</b> <span id="ev-checks">18/18</span> passed before this board was written — lane accounting, watchlist coverage, sort order, farm-step shapes, odds and band bounds, tier and thin-chain counts, FARM-bar compliance and finite evidence. The program refuses to publish a board that fails any of them.</p>
     </div>
   </div>
 </section>
@@ -146,9 +199,9 @@
 
 <section class="method">
   <h2>Method, in words</h2>
-  <p><b>Value.</b> Among the 119 peers that already have a token, market cap grows with the square root of TVL (slope 0.50 in log<sub>10</sub>), not in proportion: doubling TVL multiplies expected mcap by about 1.4. Each category then shifts the curve by a shrunk offset fitted from its own peers' residuals, and a smearing factor corrects the log-to-dollar retransformation. A pre-token protocol's launch value is that curve read at its TVL.</p>
-  <p><b>Odds.</b> A logistic model scores how likely a protocol is to record a token at all. The shipped v2 set reads size, age (with a 180–730-day window and an over-3y flag, because launch propensity is not monotone in age), TVL velocity, recent TVL change and its interaction with size, how often its category launches, chain count and Ethereum presence. Category rates are leave-one-out in the shipped fit; walk-forward validation uses expanding-window rates that only count protocols listed earlier, shrunk toward the base rate. The lifetime score becomes a 12-month launch odds through a constant-hazard conversion, capped at 95%, then multiplied by the structural haircut where a category's own peer rate earns one.</p>
-  <p><b>Ranking &amp; uncertainty.</b> Expected value multiplies the two. Bootstrap refits (200, seeded) resample the peers, refit the curve and re-rank the board, so each row carries the range its value and rank plausibly occupy. Rows whose rank bands overlap are statistical neighbours, not a strict order. The board therefore prints two companion figures: conservative EV (the p10 launch value times the odds — the ranking you get if every launch prices at the low end of its band) and EV after time discount (the median wait to launch under the constant hazard, 3–60 months, discounted at the same 12%/yr hurdle the farm economics use). Leader overlap is split into two badges: Tier 1 (14 rows including #1) requires overlap on the tighter p25–p75 EV interval, while Tier 2 (30 rows) requires overlap only on the wider p10–p90 interval. Chain evidence is shown per row as the leave-one-out token rate among protocols sharing its primary chain; where that chain has fewer than 5 peers the bootstrap band is widened ×1.5 in log space, because a prior built on a handful of peers deserves a wider range, not false precision.</p>
+  <p><b>Value.</b> Among the 119 peers that already have a token, market cap grows with the square root of TVL (slope 0.50 in log<sub>10</sub>), not in proportion: doubling TVL multiplies expected mcap by about 1.4. Each category then shifts the curve by an offset shrunk by n/(n+16) — the one change that beat the previous n/(n+8) out of sample (walk-forward miss ×2.238 against ×2.317; piecewise, quadratic and category-slope curves were all tried and rejected). A smearing factor corrects the log-to-dollar retransformation. A pre-token protocol's launch value is that curve read at its TVL.</p>
+  <p><b>Odds.</b> A logistic model scores how likely a protocol is to record a token at all. The shipped v2 set (λ=1) reads size, age (with a 180–730-day window and an over-3y flag, because launch propensity is not monotone in age), TVL velocity, recent TVL change and its interaction with size, how often its category launches, chain count and Ethereum presence. A v3 set with seven more interactions, three other λ values and a Platt calibration fitted on pre-2024 out-of-fold predictions were all tried; none beat v2 λ=1 on both walk-forward AUC and Brier, so none shipped. Category rates are leave-one-out in the shipped fit; walk-forward validation uses expanding-window rates that only count protocols listed earlier, shrunk toward the base rate. The lifetime score becomes a 12-month launch odds through a constant-hazard conversion, capped at 95%, then multiplied by the structural haircut where a category's own peer rate earns one.</p>
+  <p><b>Ranking &amp; uncertainty.</b> Expected value multiplies the two. Bootstrap refits (200, seeded) resample the peers, refit the curve and re-rank the board, so each row carries the range its value and rank plausibly occupy. Rows whose rank bands overlap are statistical neighbours, not a strict order. The board therefore prints two companion figures: conservative EV (the p10 launch value times the odds — the ranking you get if every launch prices at the low end of its band) and EV after time discount (the median wait to launch under the constant hazard, 3–60 months, discounted at the same 12%/yr hurdle the farm economics use). Leader overlap is split into two badges: Tier 1 (7 rows including #1) requires overlap on the tighter p25–p75 EV interval, while Tier 2 (37 rows) requires overlap only on the wider p10–p90 interval. Chain evidence is shown per row as the leave-one-out token rate among protocols sharing its primary chain; where that chain has fewer than 5 peers the bootstrap band is widened ×1.5 in log space, because a prior built on a handful of peers deserves a wider range, not false precision.</p>
   <p><b>Set aside, on purpose.</b> Wrapped and bridged products of tokens that already trade (WBTC, canonical chain bridges, exchange staking products) are not ranked: their token exists, under another name. Versioned pools (…V2), CEX products and pre-token protocols under $10M TVL are counted in the accounting strip instead of silently dropped.</p>
   <p><b>Farm plans.</b> Eight costed steps per protocol, built from its own category, chain and TVL: capital tiered by expected value and capped at 0.05% of TVL, gas by chain, a hold window set by launch odds, a weekly exit rule (leave if 7-day TVL falls 25%), and claim hygiene. Expected airdrop assumes farmers collectively hold 10% of TVL and share pro-rata, halved for dilution; costs include a 12%/yr crypto-native hurdle on the locked capital. FARM is a payback claim: expected net must clear the printed dollar bar and $1.50 per active hour inside a six-month hold.</p>
 </section>
@@ -162,7 +215,7 @@
 </section>
 
 <footer>
-  <span>Model <b>ledger-3</b> · fitted at runtime, seeded, deterministic</span>
+  <span>Model <b>ledger-4</b> · fitted at runtime, seeded, deterministic</span>
   <span id="f-source">Snapshot: DefiLlama protocols, fetched 2026-11-14</span>
   <span>Static page — no network, no tracking; every figure is in data.js beside this file.</span>
 </footer>

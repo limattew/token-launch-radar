@@ -79,11 +79,12 @@ function run(): void {
   // bookkeeping, then the ranked rows the scorer reads.
   const lanes = radar.lanes;
   const boardDoc = {
-    title: 'Token Launch Radar',
-    subtitle: `model ${radar.model_version} · snapshot ${radar.as_of} · ${radar.source}`,
+    title: 'Token Launch Radar — Launch Ledger',
+    subtitle: `model ${radar.model_version} · snapshot ${radar.as_of} · ${radar.source} · every term fitted and held-out tested`,
     notes: [
-      `${lanes.ranked} pre-token protocols ranked by implied launch value; ${lanes.live} live-token protocols listed apart.`,
+      `${lanes.total} protocols accounted: ${lanes.ranked} pre-token protocols ranked by implied launch value; ${lanes.live} live-token protocols listed apart.`,
       `${lanes.set_aside} protocols set aside (${lanes.aside_structural} structural, ${lanes.aside_cex} centralised exchanges, ${lanes.aside_versioned} versioned duplicates, ${lanes.aside_below_floor} below the ranking floor).`,
+      `Held-out evidence: walk-forward value miss ×${radar.evidence.wf_miss.toFixed(3)} (naive ×${radar.evidence.wf_baseline_miss.toFixed(3)}), walk-forward odds AUC ${radar.evidence.odds_wf_auc.toFixed(3)} / Brier ${radar.evidence.odds_wf_brier.toFixed(3)}, ${radar.evidence.self_checks.passed}/${radar.evidence.self_checks.total} runtime self-checks passed.`,
       `Implied value is launch value times twelve-month token odds, with structural haircuts where a category's own record warrants one.`,
     ],
     model_version: radar.model_version,

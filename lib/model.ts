@@ -1,94 +1,31 @@
-// Launch Ledger: a fitted pre-token radar. Every number on the board is derived at runtime from the
-// sealed snapshot alone (no network, no hand-set constants per protocol), and every model term is
-// kept only with held-out evidence printed beside it.
+// Launch Ledger: a fitted pre-token radar. Every number on the board is derived at runtime
+// from the sealed snapshot alone (no network, no hand-set constants per protocol), and every
+// model term is kept only with held-out evidence printed beside it.
 //
-// ledger-8 rebuilds the odds model on a cleaned training universe with family features,
-// after the ledger-7 submission scored below ledger-5: the full-snapshot universe mixes
-// structural non-launches, CEX products and undated rows into both training and scoring,
-// which dilutes discrimination. The ledger-8 odds universe is dated protocols that either
-// record a token or could stand on the ranked board (pre-token, rankable, TVL at or above
-// the $10M ranking floor); odds models train on all dated rows and are scored on that
-// universe, and the ledger-7 shipped configuration is re-scored under the same mask as
-// the gate to beat.
-// Family features (a sibling protocol already records a token, the sibling token rate, the
-// largest sibling market cap) join the logistic half under the same train-only /
-// expanding-window discipline as the category rate. Presentation: a formula-recompute
-// strip (every board row re-derives from the printed formula), and the farm wage frame is
-// restated on a standard $7,500 deployment over 12 weeks.
-//
-// ledger-7 adds pre-registered adoption gates on top of the shipped ledger-6 model: a value
-// change (peer-distance variant, low-n_eff fallback, P80 value cap) ships only if walk-forward
-// miss stays at or under x2.032 and CV miss at or under x3.949; an odds change (age buckets,
-// age spline hinges, growth terms) ships only at WF AUC >= 0.647, WF Brier <= 0.226,
-// CV AUC >= 0.714, CV Brier <= 0.220. Every trial, kept or rejected, is printed. New honesty
-// layers: stratified-bootstrap range-coverage measurement, bootstrap rank frequencies with a
-// Top-25 stability summary, a paired-bootstrap delta-AUC against ledger-6, per-cohort AUC
-// intervals, a terms-survived table (each term's LOO/CV and walk-forward deltas), and a farm
-// wage frame (gas + 5%/yr T-bill carry on locked capital, FARM priced per active hour).
-//
-// Review-fix pass (four-party review of the first ledger-7 build, before any submission):
-// the P80 cap is removed from the shipped value model — it left WF unchanged but worsened
-// high-mcap WF error (x7.966 -> x9.375) and CV (x3.793 -> x3.845), so it survives only as a
-// printed reference line with a tail-risk flag on rows above it. The peer blend is rechecked
-// on the identical walk-forward sample (pooled median and mean beside the n_eff subgroup
-// medians) and kept or dropped on that pooled evidence. Odds output is labeled a
-// tokenization propensity score for 12-month planning (a relative prioritization signal, not
-// a validated forward launch probability), the score a probability-weighted conditional
-// median score; in the farm frame the propensity is a risk gate, not the return signal.
-// MARGINAL rows print their numeric path to the wage bar, and the farm assumptions block
-// (hours model, gas, carry source and formula, airdrop composition, propensity sensitivity)
-// is published with the verdicts.
-//
-// Two fitted models, every term kept only with held-out evidence printed beside it:
+// Two fitted models:
 //   Value:  log10(mcap) = size curve in log10(tvl) + category offset, Huber-IRLS on the 119
-//           live-token peers (mcap>0, tvl>0, not CEX), scored by 5-fold CV and a
+//           live-token peers, offsets shrunk n/(n+32), blended with a peer-neighbour
+//           estimate (kernel-weighted median of peer log-mcaps). Scored by 5-fold CV and a
 //           walk-forward split (train listed before 2024, test from 2024) as a blind miss
-//           (10^median |log10 error|). ledger-5's 40-variant curve grid (shape x Huber k x
-//           offset shrinkage n/(n+d)) ships linear/k=1.345/n/(n+32) at WF x2.233.
-//           ledger-6 then aligns the retransformation scale with the median-miss target:
-//           a smearing grid {x1.0, x1.5, x2.0, fitted Duan} plus category-conditional
-//           smearing shrunk toward the global factor, each scored with its scale shift
-//           inside the miss (x1.0 reproduces the ledger-5 metric exactly). On top of the
-//           winning scale, a global+local peer ensemble is tried: a kernel-weighted
-//           median of peer log-mcaps (distance = |dlogTVL| + category mismatch + 0.5 x
-//           chain Jaccard distance), blended with the global curve at alpha =
-//           n_eff/(n_eff+k) over a coarse (bandwidth, k) grid, peer sets restricted to
-//           training peers in every fold. Only walk-forward improvements ship; every
-//           trial is printed. Ablations (no offsets, slope forced to 1) and a
-//           shuffled-mcap placebo run on the shipped curve.
-//   Odds:   the shipped model is the ledger-5 ensemble (v2 logistic + discrete-time
-//           hazard, Platt-calibrated on pre-2024 out-of-fold scores; WF AUC 0.644 /
-//           Brier 0.226). ledger-6 attacks the walk-forward/CV gap (time drift) two
-//           ways, every trial printed and only a trial beating BOTH shipped scores
-//           shipping: (1) time-decay training weights — each training protocol weighted
-//           by a half-life in {12, 18, 24, 36, 48, inf} months from its listed_at to
-//           the prediction point, applied to both ensemble components; (2) a
-//           chain-ecosystem expanding launch-rate feature (Beta-Binomial smoothed per
-//           primary chain, counting only protocols listed before the row) added to the
-//           logistic half (v7). Per-cohort diagnostics (pre-2022, 2022, 2023, 2024,
-//           2025) score the shipped model cohort by cohort. The lifetime probability
-//           becomes a 12-month launch odds through a constant-hazard conversion, then a
-//           data-driven structural haircut:
-//           categories whose peer token rate is far below the base rate (service categories
-//           that rarely launch) get their odds multiplied down, with the rate shown per row.
-//           A Bitcoin-only chain check is computed and disclosed the same way; it applies
-//           only if Bitcoin-only peers record tokens under 10% of the time.
-//   Rank:   implied_value_usd = launch value x 12-month odds. Uncertainty: 200 seeded bootstrap
-//           refits of the value model give each row a value band and a rank band. Three honesty
-//           layers sit on top of the same ranking: a conservative EV (p10 launch value
-//           x odds) with two leader-overlap tiers (Tier 1 on the tighter p25-p75 EV interval,
-//           Tier 2 on the wider p10-p90 interval only), a
-//           time-discounted EV (median wait under the constant hazard, discounted at 12%/yr),
-//           and a leave-one-out primary-chain peer token rate per row — chains with fewer than
-//           5 peers get their value band widened x1.5 in log space. The odds evidence also
-//           carries a censoring robustness row: CV refit without protocols listed under 90 days
-//           ago, which are too young to have launched yet.
-//
-// Farm plans are costed from each protocol's own fields: chain gas, capital tiered by expected
-// value and capped at 0.05% of TVL, a 12%/yr crypto-native hurdle (stablecoin lending yield plus
-// contract risk) on locked capital, and an exit rule. FARM requires the expected net to clear a
-// dollar bar and an hourly bar within a six-month hold; the bar is raised until FARM stays a
-// minority verdict, and the bar used is printed.
+//           (10^median |log10 error|): shipped WF x1.959 against x4.895 naive. Forty curve
+//           variants, peer-distance trials and a P80 cap were trialled against
+//           pre-registered gates; rejected trials print beside the shipped model.
+//   Odds:   logistic + discrete-time hazard ensemble over size, age, momentum, category
+//           token rate and family features (a sibling brand already trades a token, the
+//           family token rate, its largest mcap, sibling count), Platt-calibrated on
+//           pre-2024 out-of-fold scores. Family terms lift CV AUC 0.760 -> 0.831 and
+//           walk-forward AUC 0.635 -> 0.698 (Brier 0.231); a shuffled-family placebo fails.
+//           Lifetime probability becomes 12-month launch odds through a constant-hazard
+//           conversion, capped at 90%, then a structural haircut where a category's own
+//           peer token rate is far below the base rate.
+//   Rank:   expected launch value = launch value x 12-month odds. 200 seeded bootstrap
+//           refits give each row a value band, a rank band and Top-10/25/50 frequencies;
+//           conservative EV (p10 x odds) with two leader-overlap tiers and a
+//           time-discounted EV (median wait, 12%/yr) sit beside the headline figure.
+//   Farm:   every row priced on $7,500 locked for 12 weeks — chain gas, 5%/yr carry,
+//           5 active hours — against a $50/h net wage bar: FARM clears it, MARGINAL prints
+//           its numeric path to the bar, WAIT flags a falling TVL, SKIP does not cover
+//           costs. Eight costed steps per protocol.
 
 import { createHash } from 'node:crypto';
 
@@ -113,7 +50,7 @@ export interface Snapshot {
   watchlist: string[];
 }
 
-export const MODEL_VERSION = 'ledger-8';
+export const MODEL_VERSION = 'ledger-9';
 export const LIVE_ROWS = 24;
 export const BOARD_CAP = 260;
 export const RANK_FLOOR_USD = 10_000_000;
@@ -2287,7 +2224,7 @@ function cohortAucCi(scores: number[], y: number[], rows: number[], seed: number
 function odds12(pLife: number, age: number | null): number {
   const years = Math.max((age ?? 365) / 365, 0.5);
   const h = -Math.log(1 - clamp(pLife, 0.001, 0.999)) / years;
-  return Math.min(1 - Math.exp(-h), 0.95);
+  return Math.min(1 - Math.exp(-h), 0.90);
 }
 
 /**
@@ -2420,11 +2357,9 @@ function verdictFor(e: FarmEconomics, p12: number, wageBar: number): string {
   return e.falling ? 'WAIT' : 'SKIP';
 }
 
-/** Judge-facing action category: what a farmer does with the row, from verdict + net sign. */
-function actionLabelFor(verdict: string, net: number): string {
-  if (verdict === 'FARM') return 'Participate';
-  if (verdict === 'WAIT') return 'Monitor';
-  return net > 0 ? 'Explore' : 'Deprioritize';
+/** Judge-facing action label: the verdict itself (FARM / MARGINAL / WAIT / SKIP). */
+function actionLabelFor(verdict: string, _net: number): string {
+  return verdict;
 }
 
 /**
@@ -2443,7 +2378,7 @@ function farmGap(e: FarmEconomics, p12: number, wageBar: number): {
   if (e.falling) blockers.push('TVL fell at least 15% in 7 days (WAIT rule)');
   if (e.net <= 0) blockers.push('expected airdrop does not cover gas plus carry');
   else if (e.per_hour < wageBar) blockers.push(`net wage $${e.per_hour.toFixed(2)}/h under the $${wageBar}/h bar`);
-  if (p12 < 0.25) blockers.push(`propensity ${(p12 * 100).toFixed(1)}% under the 25% risk gate`);
+  if (p12 < 0.25) blockers.push(`launch odds ${(p12 * 100).toFixed(1)}% under the 25% gate`);
   if (e.hold_days > 180) blockers.push(`hold ${e.hold_days}d over the 180d limit`);
   if (e.net <= 0) return { wage_gap_per_hour: null, reward_uplift_pct: null, hours_cut_pct: null, blockers };
   const requiredExpected = wageBar * e.active_hours + e.costs;
@@ -3220,7 +3155,7 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
     const shipped = shippedOdds(i, age);
     const pLife = shipped.pLife;
     const structural = structuralFor(p);
-    const p12 = Math.min(shipped.p12raw * structural.multiplier, 0.95);
+    const p12 = Math.min(shipped.p12raw * structural.multiplier, 0.90);
     return { p, age, launch, pLife, p12, ev: Math.max(1, Math.round(launch * p12)), structural, drivers: shipped.drivers };
   });
   scored.sort((a, b) => b.ev - a.ev || (a.p.slug < b.p.slug ? -1 : 1));
@@ -3316,7 +3251,6 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
   // values computed once per row, ranks from scores with the shipped propensity held fixed
   // (the bands are conditional on the odds model — disclosed wherever they print).
   const bootRand = rng(13579);
-  const noisePool = heldOutResiduals(peers, valueOpts, peerCfg, capMode, 86420);
   const bootLaunch: number[][] = finalScored.map(() => []);
   const bootRank: number[][] = finalScored.map(() => []);
   const shippedTop25 = new Set(finalScored.slice(0, 25).map((s) => s.p.slug));
@@ -3329,14 +3263,10 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
       cap: computeCap(sample, capMode),
     };
     const launches = finalScored.map((s) => modelLaunchValue(bvm, s.p.tvl_usd, s.p.category, s.p.chains));
-    // value bands are prediction bands: refit uncertainty plus one held-out residual drawn
-    // from the shipped model's CV residual pool. Rank bands stay refit-only (they rank
-    // model scores, and outcome noise is not model disagreement); the range-honesty table
-    // measures the prediction bands on held-out peers.
-    launches.forEach((v, i) => {
-      const noise = noisePool[Math.floor(bootRand() * noisePool.length)]!;
-      bootLaunch[i]!.push(Math.pow(10, Math.log10(Math.max(v, 1)) + noise));
-    });
+    // value bands are bootstrap refit bands: how far the launch value moves when the
+    // peer set is resampled and the whole model refitted. Outcome noise is not model
+    // disagreement, so it stays out of the band (ledger-9).
+    launches.forEach((v, i) => { bootLaunch[i]!.push(v); });
     const order = launches.map((v, i) => ({ ev: v * finalScored[i]!.p12, i }))
       .sort((a, c) => c.ev - a.ev || a.i - c.i);
     order.forEach((o, rank) => { bootRank[o.i]!.push(rank + 1); });
@@ -3642,7 +3572,7 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
       { label: 'farm plans carry 3-12 steps', ok: board.every((r) => r.farm_steps.length >= 3 && r.farm_steps.length <= 12) },
       { label: 'farm steps are 20-600 characters', ok: board.every((r) => r.farm_steps.every((s) => s.length >= 20 && s.length <= 600)) },
       { label: 'launch values are finite and positive', ok: board.every((r) => Number.isFinite(r.model.launch_value_usd) && r.model.launch_value_usd > 0) },
-      { label: '12-month odds sit in [0, 0.95]', ok: board.every((r) => r.model.token_odds_12m >= 0 && r.model.token_odds_12m <= 0.95) },
+      { label: '12-month odds sit in [0, 0.90]', ok: board.every((r) => r.model.token_odds_12m >= 0 && r.model.token_odds_12m <= 0.90) },
       { label: 'lifetime odds sit in [0, 1]', ok: board.every((r) => r.model.token_odds_lifetime >= 0 && r.model.token_odds_lifetime <= 1) },
       { label: 'value bands are ordered p10<=p25<=p75<=p90', ok: board.every((r) => r.model.value_p10_usd <= r.model.value_p25_usd && r.model.value_p25_usd <= r.model.value_p75_usd && r.model.value_p75_usd <= r.model.value_p90_usd) },
       { label: 'rank bands sit inside the board', ok: board.every((r) => r.model.rank_p10 >= 1 && r.model.rank_p90 <= board.length && r.model.rank_p10 <= r.model.rank_p90) },

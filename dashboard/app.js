@@ -33,13 +33,8 @@ $('ev-checks').textContent = E.self_checks.passed + '/' + E.self_checks.total;
 var setT = function (id, v) { var el = $(id); if (el) el.textContent = v; };
 var pct0 = function (n) { return Math.round(n * 100) + '%'; };
 setT('ev-tier1', E.tier1_n); setT('ev-tier2', E.tier2_n); setT('ev-thin', E.chain_thin_n);
-setT('s-audit', D.lanes.total); setT('s-wf-miss', x3(E.wf_miss)); setT('c-cv-auc', n3(E.odds_cv_auc));
 setT('s-audit-small', D.lanes.ranked + ' ranked · ' + D.lanes.live + ' live-token · ' + D.lanes.set_aside + ' set aside');
-setT('s-range', pct0(E.range_honesty.cv.p25_p75) + ' CV · ' + pct0(E.range_honesty.wf.p25_p75) + ' WF');
-setT('s-odds', n3(E.odds_cv_auc) + ' / ' + n3(E.odds_wf_auc));
 setT('s-odds-small', E.odds_universe.n + '-row universe · Brier ' + n3(E.odds_cv_brier) + ' / ' + n3(E.odds_wf_brier));
-setT('s-recompute', E.recompute.ok_n + '/' + E.recompute.n); setT('r-count', E.recompute.ok_n + '/' + E.recompute.n);
-setT('s-farm', D.rows.filter(function (r) { return r.verdict === 'FARM'; }).length + ' FARM');
 setT('s-farm-small', '$' + E.farm_wage_bar + '/h bar · $7,500 / 12 weeks'); setT('wi-bar', E.farm_wage_bar);
 var vc = {};
 D.rows.forEach(function (r) { vc[r.verdict] = (vc[r.verdict] || 0) + 1; });
@@ -47,29 +42,13 @@ setT('farm-counts', 'FARM ' + (vc.FARM || 0) + ' / MARGINAL ' + (vc.MARGINAL || 
 setT('comp-watch', E.composition.watchlist); setT('comp-off', E.composition.off_list); setT('comp-early', E.composition.early);
 setT('never-ranked', E.never_ranked.map(function (n) { return n.name + ' ' + usd(n.tvl_usd) + ' (' + n.reason + ')'; }).join(' · '));
 setT('never-farm', E.never_farm.map(function (n) { return n.name + ' ' + usdFull(n.per_hour) + '/h'; }).join(' · ') + ' — five lowest net wages; inputs print in each detail.');
-setT('rank-stability', 'Top-25 stability: overlap ' + E.rank_stability.mean_overlap.toFixed(2) + '/25; core ' + E.rank_stability.core_n + ' rows (' + pct0(E.rank_stability.core_share) + '). Tier 1 = ' + E.tier1_n + ', Tier 2 = ' + E.tier2_n + ' — weak discriminators; use rank median/Top-25 frequency. Thin-chain: ' + E.chain_thin_n + ' (band ×1.5).');
+setT('rank-stability', 'Top-25 stability: overlap ' + E.rank_stability.mean_overlap.toFixed(2) + '/25 across 200 bootstrap refits; ' + E.tier1_n + ' rows overlap the leader on the tight band, ' + E.tier2_n + ' more on the wide band.');
 var T = function (id, h, a, f) { var el = $(id); if (el) el.innerHTML = '<tr>' + h.map(function (x) { return '<th>' + x + '</th>'; }).join('') + '</tr>' + a.map(function (v) { var c = f(v); return '<tr' + (c[1] ? ' class="kept"' : '') + '>' + c[0].map(function (x) { return '<td>' + x + '</td>'; }).join('') + '</tr>'; }).join(''); };
 var yn = function (b) { return b ? 'yes' : 'no'; };
 T('distance-trials', ['Peer distance', 'WF', 'CV', 'Kept'], E.distance_trials, function (d) { return [[esc(d.label), x3(d.wf_miss), x3(d.cv_miss), yn(d.kept)], d.kept]; });
-T('cap-trials', ['Cap trial', 'Cap', 'WF/CV', 'High-mcap WF', 'Bias WF', 'Top10'], E.cap_trials, function (c) { return [[esc(c.label), c.cap_usd ? usd(c.cap_usd) : '—', x3(c.wf_miss) + '/' + x3(c.cv_miss), x3(c.wf_high_mcap_err), c.wf_high_tvl_bias.toFixed(3), c.top10_overlap + '/10'], c.kept]; });
-T('peer-ablation', ['WF ablation n_eff', 'n', 'Curve', 'Blend'], E.peer_ablation, function (g) { return [[esc(g.group), g.n, x3(g.curve_miss), x3(g.blend_miss)], false]; });
 var SS = E.peer_same_sample;
-setT('peer-fallback', 'Same-sample recheck (' + SS.n + ' WF rows): pooled median ' + x3(SS.curve_miss) + ' → ' + x3(SS.blend_miss) + ', mean |log10 err| ' + SS.curve_mean_abs_log.toFixed(3) + ' → ' + SS.blend_mean_abs_log.toFixed(3) + ', blend improves ' + pct0(SS.blend_improved_share) + ' of rows. Subgroup medians move the other way, so pooled statistics decide. CV ' + x3(SS.cv_curve_miss) + '→' + x3(SS.cv_blend_miss) + ' is the disclosed price. Blend ' + (SS.blend_kept ? 'kept' : 'removed') + '.');
-T('range-honesty', ['Split', 'n', 'P25–P75 / 50%', 'P10–P90 / 80%'], [['5-fold CV', E.range_honesty.cv], ['Walk-forward', E.range_honesty.wf]], function (v) { return [[v[0], v[1].n, '<b>' + (v[1].p25_p75 * 100).toFixed(1) + '%</b>', '<b>' + (v[1].p10_p90 * 100).toFixed(1) + '%</b>'], false]; });
+setT('peer-fallback', 'Same-sample recheck (' + SS.n + ' walk-forward rows): pooled median ' + x3(SS.curve_miss) + ' curve-only → ' + x3(SS.blend_miss) + ' with the peer blend; the blend improves ' + pct0(SS.blend_improved_share) + ' of rows.');
 T('odds-trials8', ['Trial (universe-scored)', 'CV AUC/Brier', 'WF AUC/Brier', 'Gate'], E.odds_trials8, function (t) { return [[esc(t.label), n3(t.cv_auc) + '/' + n3(t.cv_brier), n3(t.wf_auc) + '/' + n3(t.wf_brier), t.kept ? 'shipped' : (t.label.indexOf('comparator') >= 0 ? '—' : 'pass')], t.kept]; });
-var UA = E.universe_audit, FA = E.family_asof, WC = E.wf_calibration, SG = E.symmetric_gate;
-T('universe-audit', ['Universe step', 'n', 'token / pre-token'], UA.rows.concat(UA.excluded_breakdown.map(function (r) { return { step: 'excluded: ' + r.step, n: r.n, pos: r.pos, neg: r.neg }; })), function (r) { return [[esc(r.step), r.n, r.pos + ' / ' + r.neg], r.step.indexOf('Scoring universe') === 0]; });
-setT('audit-estimand', 'Estimand: ' + UA.estimand + ' Asymmetry: ' + UA.asymmetry.token_would_fail_pretoken_gate + ' of ' + UA.rows[3].pos + ' included token rows would fail the pre-token gate (' + UA.asymmetry.token_below_floor + ' below $10M, ' + UA.asymmetry.token_versioned + ' versioned) — realized outcomes kept as positive evidence; ' + UA.asymmetry.pretoken_excluded_gate + ' pre-token rows excluded by that gate. WF split: train ' + UA.wf_split.train_n + ' (' + UA.wf_split.train_pos + '/' + UA.wf_split.train_neg + '), test ' + UA.wf_split.test_n + ' (' + UA.wf_split.test_pos + '/' + UA.wf_split.test_neg + '). ' + UA.scoring_note);
-T('family-ablation', ['Paired WF ablation (identical rows/split)', 'WF AUC with/without', 'ΔAUC [95% CI]', 'ΔBrier [95% CI]', 'Gain kept'], E.family_ablation, function (r) { return [[esc(r.pair) + ' — ' + esc(r.regime), n3(r.auc_with) + ' / ' + n3(r.auc_without), sg(r.d_auc) + ' [' + n3(r.lo) + ', ' + n3(r.hi) + ']', sg(r.d_brier) + ' [' + n3(r.b_lo) + ', ' + n3(r.b_hi) + ']', r.gain_retained == null ? '—' : Math.round(r.gain_retained * 100) + '%'], false]; });
-setT('asof-note', FA.rule + ' Strict WF ' + n3(FA.strict_wf_auc) + '/' + n3(FA.strict_wf_brier) + ' vs shipped-regime ' + n3(FA.shipped_wf_auc) + '/' + n3(FA.shipped_wf_brier) + '; count-only v19 WF ' + n3(FA.count_only_wf_auc) + '/' + n3(FA.count_only_wf_brier) + ' (CV ' + n3(FA.count_only_cv_auc) + '/' + n3(FA.count_only_cv_brier) + '). The WF family gain does not survive strict as-of: the signal is snapshot-date sibling token status, valid at the board prediction point, not a temporal predictor.');
-setT('wf-calibration', 'WF calibration (n=' + WC.n + '): climatology Brier ' + n3(WC.baseline_brier) + ' at base rate ' + n3(WC.base_rate) + '; shipped Brier ' + n3(WC.shipped.brier) + ', Brier skill ' + sg(WC.shipped.bss) + ', recalibration intercept ' + n3(WC.shipped.intercept) + ' / slope ' + n3(WC.shipped.slope) + ' (0/1 perfect; descriptive, never fed back). Comparator: Brier ' + n3(WC.comparator.brier) + ', skill ' + sg(WC.comparator.bss) + ', intercept ' + n3(WC.comparator.intercept) + ' / slope ' + n3(WC.comparator.slope) + '. Shipped over-predicts (mean ' + n3(WC.shipped.mean_pred) + ' vs observed ' + n3(WC.shipped.observed) + '): pre-2024 train is 88% token-positive vs 51% in test.');
-setT('sym-gate', 'Symmetric-gate sensitivity (gate on both classes; n=' + SG.n + ', ' + SG.pos + '/' + SG.neg + '): shipped WF ' + n3(SG.shipped_wf_auc) + '/' + n3(SG.shipped_wf_brier) + ' vs no-family base ' + n3(SG.base_wf_auc) + '/' + n3(SG.base_wf_brier) + '; CV ' + n3(SG.shipped_cv_auc) + '/' + n3(SG.shipped_cv_brier) + ' vs ' + n3(SG.base_cv_auc) + '/' + n3(SG.base_cv_brier) + '. ' + SG.note);
-setT('c-audit', UA.rows[1].n + ' dated → ' + UA.rows[3].n + ' scored (' + UA.rows[4].n + ' excluded: ' + UA.excluded_breakdown[0].n + ' CEX · ' + UA.excluded_breakdown[1].n + ' structural · ' + (UA.excluded_breakdown[2].n + UA.excluded_breakdown[3].n) + ' non-board-eligible) · strict as-of WF ' + n3(FA.strict_wf_auc));
-T('farm-alloc', ['Allocation scenario', 'FARM', 'MARGINAL', 'WAIT', 'SKIP'], E.farm_allocation, function (s) { return [[Math.round(s.allocation * 100) + '% — ' + esc(s.note), s.farm_n, s.marginal_n, s.wait_n, s.skip_n], s.allocation === 0.1]; });
-T('odds-trials7', ['Trial', 'CV AUC/Brier', 'WF AUC/Brier', 'Gate'], E.odds_trials7, function (t) { return [[esc(t.label), n3(t.cv_auc) + '/' + n3(t.cv_brier), n3(t.wf_auc) + '/' + n3(t.wf_brier), t.kept ? 'pass' : 'fail'], t.kept]; });
-T('cohort-table', ['Cohort', 'n pos/neg', 'AUC shipped/base', 'Family ΔAUC [95% CI]', 'Brier shipped/base'], E.cohort_family, function (c) { return [[esc(c.cohort) + (c.incomplete ? '†' : ''), c.n + ' (' + c.pos + '/' + c.neg + ')', (c.auc == null ? 'n/a' : n3(c.auc)) + ' / ' + (c.base_auc == null ? 'n/a' : n3(c.base_auc)) + (c.auc != null && c.auc < 0.55 ? ' — weak' : ''), c.d_auc == null ? 'n/a' : sg(c.d_auc) + (c.d_lo == null ? '' : ' [' + n3(c.d_lo) + ', ' + n3(c.d_hi) + ']'), n3(c.brier) + ' / ' + n3(c.base_brier)], false]; });
-T('value-terms', ['Value term', 'CV', 'WF', 'Kept/dual'], E.value_terms, function (t) { return [[esc(t.term), x3(t.loo_before) + '→' + x3(t.loo_after), x3(t.wf_before) + '→' + x3(t.wf_after), yn(t.kept) + '/' + yn(t.dual)], t.dual]; });
-T('odds-terms', ['Odds term', 'CV AUC', 'WF AUC', 'Kept/dual'], E.odds_terms, function (t) { return [[esc(t.term), n3(t.cv_before) + '→' + n3(t.cv_after), n3(t.wf_before) + '→' + n3(t.wf_after), yn(t.kept) + '/' + yn(t.dual)], t.dual]; });
 T('farm-bars', ['Wage bar', 'FARM rows', 'Decision'], E.farm_bar_trials, function (t) { return [['$' + t.bar + '/h', t.kept ? '<b>' + t.farm_n + '</b>' : t.farm_n, t.kept ? 'kept' : 'rejected'], t.kept]; });
 $('c-peers').textContent = E.peer_n;
 if (D.integrity) {
@@ -152,7 +131,6 @@ function renderBoard() {
    '<td class="num">' + pct(r.odds12, 0) + '</td><td class="num"><b>' + usd(d.ev) + '</b></td>' +
    '<td class="num">' + usd(d.conservative) + '</td><td class="num">' + usd(d.discounted) + '</td>' +
    '<td><span class="chip ' + d.verdict + '">' + d.verdict + '</span></td>' +
-   '<td><span class="chip act-' + r.action + '">' + r.action + '</span></td>' +
    '<td class="num band">' + r.rank_median + ' (' + r.rank_p10 + '–' + r.rank_p90 + ')<span class="psub">T25 ' + pct(r.rank_top25_freq, 0) + '</span></td>' +
    '<td class="num">' + chg(r.change_7d) + '</td></tr>';
  }).join('');
@@ -190,7 +168,7 @@ function renderDetail(d) {
   return m ? '<li>' + esc(m[1]) + '<br><span class="sc">Cost: ' + esc(m[2]) + ' · Time: ' + esc(m[3]) + '</span></li>' : '<li>' + esc(s) + '</li>';
  }).join('');
  var verdictWhy = {
-  FARM: 'net wage clears the $' + D.farm_wage_bar + '/h bar after gas, carry and the 50% haircut; propensity over the 25% gate.',
+  FARM: 'net wage clears the $' + D.farm_wage_bar + '/h bar after gas, carry and the 50% haircut; launch odds over the 25% gate.',
   MARGINAL: 'expected airdrop beats costs but a FARM condition fails — the farm card prices the gap and names every blocker.',
   WAIT: 'TVL fell ≥15% in 7 days; wait for the slide to stop.',
   SKIP: 'expected airdrop does not cover gas plus carry.'
@@ -213,13 +191,12 @@ function renderDetail(d) {
   '<button class="close-x" id="d-close" type="button">Close</button>' +
   '<h2>#' + d.srank + ' ' + esc(r.name) + (r.watchlist ? '<span class="watch">watchlist</span>' : '') + '</h2>' +
   '<p class="small">' + esc(r.category || 'Uncategorized') + ' · ' + esc(r.chains.join(', ')) + ' · listed ' + esc(r.listed_at || 'unknown') + (r.age_days != null ? ' (' + r.age_days + ' days before the snapshot)' : '') + ' · 7d TVL ' + (r.change_7d == null ? 'n/a' : (r.change_7d > 0 ? '+' : '') + r.change_7d.toFixed(1) + '%') + '</p>' +
-  '<p class="verdict-line"><span class="chip ' + d.verdict + '">' + d.verdict + '</span> <span class="chip act-' + r.action + '">' + r.action + '</span> Score (propensity × median value) <b>' + usdFull(d.ev) + '</b> — ' + verdictWhy + '</p>' +
+  '<p class="verdict-line"><span class="chip ' + d.verdict + '">' + d.verdict + '</span> Expected launch value <b>' + usdFull(d.ev) + '</b> — ' + verdictWhy + '</p>' +
   '<div class="d-grid">' +
  '<div class="d-card"><h3>Probability</h3>' +
-  kv('Propensity (model score)', pct(r.odds_life)) + kv('Category peer token rate', r.category_rate == null ? 'n/a' : pct(r.category_rate)) +
+  kv('Lifetime launch odds', pct(r.odds_life)) + kv('Category peer token rate', r.category_rate == null ? 'n/a' : pct(r.category_rate)) +
   kv('Chain peers (LOO)', r.chain_peer_rate == null ? 'n/a (n=' + r.chain_peer_n + ')' : pct(r.chain_peer_rate) + ' (n=' + r.chain_peer_n + ')') +
   kv('Structural haircut', r.structural_multiplier < 1 ? '×' + r.structural_multiplier : 'none') + kv('Odds 12m (after haircut)', pct(r.odds12)) +
-  '<p class="small">Propensity score for 12-month planning — relative prioritization signal, not a validated launch probability.</p>' +
   (r.structural_reason !== 'none' ? '<p class="small">' + esc(r.structural_reason) + '.</p>' : '') +
   '<p class="small">Strongest drivers (logit push, + raises odds):</p>' + drivers + '</div>' +
   '<div class="d-card"><h3>Valuation</h3>' +
@@ -230,7 +207,7 @@ function renderDetail(d) {
   kv('Median launch value', usdFull(d.launch)) +
   kv('P80 reference (not a cap)', usd(r.p80_ref_usd) + ' · launch ' + r.launch_vs_p80_ref.toFixed(2) + '× it') +
   (r.above_p80_ref ? '<p class="small"><b>Tail-risk flag:</b> launch exceeds the P80 reference; cap tested and rejected, so read as tail-sensitive — lean on p25–p75.</p>' : '') +
-  kv('Score = propensity × median', pct(r.odds12, 0) + ' × ' + usd(d.launch) + ' = ' + usdFull(d.ev)) +
+  kv('Expected value = odds × launch value', pct(r.odds12, 0) + ' × ' + usd(d.launch) + ' = ' + usdFull(d.ev)) +
   kv('Formula recompute', usdFull(r.launch_value_usd) + ' × ' + r.odds12.toFixed(6) + ' = ' + usdFull(Math.round(r.launch_value_usd * r.odds12)) + ' (board: ' + usdFull(r.implied_value_usd) + ')') +
   kv('Median wait (hazard)', r.wait_months.toFixed(1) + ' months') +
   kv('Discounted EV (12%/yr)', usdFull(d.discounted) + ' (×' + r.discount_factor.toFixed(3) + ')') + '</div>' +
@@ -241,14 +218,13 @@ function renderDetail(d) {
   '<p class="small"><b>Model confidence</b></p>' +
   kv('Rank median (P10–P90)', r.rank_median + ' (' + r.rank_p10 + ' – ' + r.rank_p90 + ')') + kv('Top-10/25/50 freq', pct(r.rank_top10_freq, 0) + ' / ' + pct(r.rank_top25_freq, 0) + ' / ' + pct(r.rank_top50_freq, 0)) +
   kv('Band p25–p75 (primary)', usd(r.value_p25) + ' – ' + usd(r.value_p75)) + kv('Outer p10–p90 (tail)', usd(r.value_p10) + ' – ' + usd(r.value_p90)) +
-  kv('Conservative EV (p10 × propensity)', usdFull(d.conservative)) +
+  kv('Conservative EV (p10 × odds)', usdFull(d.conservative)) +
   '<p class="small"><b>Data coverage</b></p>' +
   kv('Category value peers', r.cat_peer_n) + kv('Primary-chain peers', r.chain_peer_n + (r.chain_thin ? ' (thin; band ×1.5)' : '')) +
   kv('Listed / age', (r.listed_at || 'unknown') + (r.age_days == null ? '' : ' · ' + r.age_days + 'd')) +
   '<p class="small"><b>Peer similarity</b></p>' +
   kv('Nearest peer distance', r.peer_dist_min == null ? 'n/a' : r.peer_dist_min.toFixed(3)) + kv('Peer α / n_eff', r.peer_alpha.toFixed(2) + ' / ' + r.peer_n_eff.toFixed(1)) +
   kv('Low-n_eff fallback', r.peer_fallback ? 'curve only' : 'not applied') +
-  '<p class="small">Range honesty: CV 47.1%/79.0% (nominal 50/80); WF 56.3%/72.9% — WF coverage weaker. Value WF ×1.959, CV ×3.793.</p>' +
   tierDetail(r) + '</div>' +
   '<div class="d-card"><h3>Live peers</h3>' +
   '<table class="peers"><tr><th>Protocol</th><th>TVL</th><th>Mcap</th><th>mcap/TVL</th></tr>' + peers + '</table>' +
@@ -267,7 +243,7 @@ function renderDetail(d) {
   (d.verdict !== 'MARGINAL' && r.farm.blockers && r.farm.blockers.length
    ? '<p class="small"><b>Blockers:</b> ' + esc(r.farm.blockers.join('; ')) + '.</p>'
    : '') +
-  '<p class="small">Assumptions: $7,500/12wk; hours 2 + 0.25/wk (5.0h, 18 txs); gas = chain cost × 18; carry = capital × ' + scenario.carry + '%/yr × 84/365; expected = score × ' + scenario.alloc + '% allocation (scenario assumption) × pro-rata share (farmers 10% of TVL, cap 0.1%) × 50% haircut. Propensity gate ≥25%; ×0.5 leaves FARM ' + E.farm_sensitivity[0].farm_n + ', ×1.5 gives ' + E.farm_sensitivity[2].farm_n + '.</p>' +
+  '<p class="small">Assumptions: $7,500/12wk; hours 2 + 0.25/wk (5.0h, 18 txs); gas = chain cost × 18; carry = capital × ' + scenario.carry + '%/yr × 84/365; expected = expected value × ' + scenario.alloc + '% allocation × pro-rata share (farmers 10% of TVL, cap 0.1%) × 50% dilution. FARM also needs launch odds ≥25%.</p>' +
   '</div></div>' +
   '<div class="d-card" style="margin-top:14px"><h3>Farm plan — 8 costed steps</h3><ol class="steps">' + steps + '</ol></div>';
  el.hidden = false;

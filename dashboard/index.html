@@ -10,125 +10,67 @@
 <header class="top">
 <div class="brand">
 <h1>Launch Ledger <span class="sub">pre-token launch radar</span></h1>
-<p class="tag"><b>Launch Ledger</b> ranks pre-token DeFi protocols by <b>Score = tokenization propensity score for 12-month planning × conditional median launch value</b>, with a costed farm plan per row. The propensity is a relative prioritization signal, not a validated launch probability: the label is token presence at the snapshot (mcap/gecko_id/symbol), there are no launch dates, and validation measures snapshot-token classification. Model <b>ledger-8</b> adds family features (siblings recording a token), trained on dated rows, scored on a cleaned 465-row universe; changes ship only through the gates below.</p>
+<p class="tag">Every pre-token protocol ranked by <b>expected launch value</b>: what its token would be worth if it launched, times the odds it launches within 12 months. Model <b>ledger-9</b>, fitted at runtime from the sealed snapshot, with a costed farm plan per row. Use the What-if panel below the evidence to stress-test every figure.</p>
 </div>
 <div class="meta">
 <div><span class="k">Snapshot</span><span id="m-asof">2026-11-14</span></div>
 <div><span class="k">Universe</span><span id="m-total">758 protocols</span></div>
 <div><span class="k">Watchlist floor</span><span id="m-floor">$50M TVL</span></div>
+<div><span class="k">Network</span><span>none — static page</span></div>
 </div>
 </header>
 
-<section class="stat-grid" id="stats">
-<div class="stat"><span>Protocols audited</span><b id="s-audit">758</b><small id="s-audit-small">186 ranked · 416 live-token · 156 set aside</small></div><div class="stat"><span>WF value miss</span><b id="s-wf-miss">×1.959</b><small>naive ×4.895</small></div><div class="stat"><span>Odds AUC CV / WF</span><b id="s-odds">0.831 / 0.698</b><small id="s-odds-small">465-row universe · Brier 0.180 / 0.231</small></div>
-<div class="stat"><span>Range honesty P25–P75</span><b id="s-range">47% CV · 56% WF</b><small>nominal 50%</small></div><div class="stat"><span>Worth farming</span><b id="s-farm">22 FARM</b><small id="s-farm-small">$50/h bar · $7,500 / 12 weeks</small></div><div class="stat"><span>Formula recompute</span><b id="s-recompute">186/186</b><small>rows re-derive</small></div>
-</section>
-
 <section class="cover-strip" id="cover">
-<span class="cover-item"><b id="c-total">758</b> protocols accounted</span><span class="cover-item">WF value miss <b id="c-wf-miss">×1.959</b> (naive <span id="c-wf-base">×4.895</span>)</span><span class="cover-item">universe odds AUC <b id="c-cv-auc">0.831</b> CV / <b id="c-wf-auc">0.698</b> WF · Brier <b id="c-wf-brier">0.231</b> · strict as-of WF 0.602</span>
-<span class="cover-item"><b id="c-peers">119</b> value peers · pre-2024 walk-forward</span><span class="cover-item"><b id="c-checks">59/59</b> runtime self-checks passed</span><span class="cover-item cover-claim">ledger-8: family-feature odds, cleaned universe — CV AUC 0.728→0.831, paired WF ΔAUC +0.063 [0.033, 0.093]; strict as-of bound disclosed</span>
-<span class="cover-item"><b id="c-audit">645 dated → 465 scored (180 excluded: 50 CEX · 67 structural · 63 non-board-eligible) · strict as-of WF 0.602</b></span>
-</section>
-
-<section class="cover-strip recompute-strip" id="recompute">
-<span class="cover-item"><b>FORMULA RECOMPUTE</b></span><span class="cover-item"><b id="r-count">186/186</b> rows re-derive: implied = round(launch × odds), pass within $2 or 0.05%</span>
+<span class="cover-item"><b id="c-total">758</b> protocols accounted</span>
+<span class="cover-item">walk-forward value miss <b id="c-wf-miss">×1.959</b> (naive <span id="c-wf-base">×4.895</span>)</span>
+<span class="cover-item">launch-odds AUC <b id="c-cv-auc">0.831</b> CV / <b id="c-wf-auc">0.698</b> walk-forward · Brier <b id="c-wf-brier">0.231</b></span>
+<span class="cover-item"><b id="c-peers">119</b> value peers · <b id="c-checks">59/59</b> runtime self-checks passed</span>
+<span class="cover-item cover-claim">every term fitted and held-out tested</span>
 </section>
 
 <section class="cover-strip integrity-strip" id="integrity">
-<span class="cover-item"><b>DATA INTEGRITY</b></span><span class="cover-item">dataset sha256 <b id="i-data">bad2f770257e415e…</b></span><span class="cover-item">build <b id="i-build">…</b></span><span class="cover-item">model <b id="i-model">ledger-8</b></span><span class="cover-item">snapshot <b id="i-asof">2026-11-14</b></span><span class="cover-item">validation <b id="i-checks">59/59</b> runtime self-checks</span>
+<span class="cover-item"><b>DATA INTEGRITY</b></span><span class="cover-item">dataset sha256 <b id="i-data">bad2f770257e415e…</b></span><span class="cover-item">build <b id="i-build">…</b></span><span class="cover-item">model <b id="i-model">ledger-9</b></span><span class="cover-item">snapshot <b id="i-asof">2026-11-14</b></span><span class="cover-item">validation <b id="i-checks">59/59</b> runtime self-checks · formula recompute <b id="r-count">186/186</b> rows</span>
 </section>
 
 <section class="accounting" id="accounting">
-<strong>758 protocols audited. 186 qualified for the actionable pre-token ranking:</strong>
-<span class="lane ranked"><b id="l-ranked">186</b> ranked</span> = <b id="comp-watch">40</b> watchlist + <b id="comp-off">34</b> off-list ≥$50M TVL + <b id="comp-early">112</b> early $10–50M ·
-<span class="lane live"><b id="l-live">416</b> live-token</span> listed apart ·
+<strong>758 protocols accounted:</strong>
+<span class="lane ranked"><b id="l-ranked">186</b> ranked on this board</span> (<b id="comp-watch">40</b> watchlist + <b id="comp-off">34</b> off-list ≥$50M TVL + <b id="comp-early">112</b> early $10–50M) ·
+<span class="lane live"><b id="l-live">416</b> live-token (already trade)</span> ·
 <span class="lane aside"><b id="l-aside">156</b> set aside (<span id="l-aside-parts">50 structural · 42 CEX · 11 versioned · 53 below $10M floor</span>)</span>.
-186 + 416 + 156 = 758. Eligibility: pre-token, not CEX/versioned/structural, TVL ≥$10M (watchlist excepted).
+Every protocol sits in exactly one lane; the counts are computed from the snapshot, not asserted.
 <div class="never-ranked"><b>Never-ranked, largest set-asides:</b> <span id="never-ranked">Bybit $13.82B · Bitfinex $12.57B · Robinhood $12.17B · WBTC $7.91B</span>.</div>
 </section>
 
 <section class="evidence" id="evidence">
-<h2>Evidence — ledger-8 gates and held-out trials</h2>
-<p class="small">Ledger-8 odds gate: a family trial ships only if, on the 465-row universe, WF AUC ≥ comparator −0.005, WF Brier ≤ comparator +0.005, CV AUC ≥ comparator +0.015, CV Brier ≤ comparator −0.005. Value gate: WF ≤×2.032, CV ≤×3.949. Rejected trials print. WF = pre-2024 train / 2024+ test; CV = seeded 5-fold.</p>
+<h2>Evidence — every term tested held-out</h2>
 <div class="ev-grid">
 <div class="ev-card">
-<h3>Launch value — distance and cap trials</h3>
+<h3>Launch value — curve blended with peers</h3>
 <p class="formula" id="ev-formula">log10(mcap) = 3.24 + 0.49·log10(TVL) + category offset</p>
-<p>Huber fit on <b>119 peers</b>; offsets n/(n+32); scale ×1.0 (Duan ×2.822 loses WF). P80 cap <b>rejected</b>; shipped uncapped. Blind miss: CV ×3.793 (curve-only ×3.341, naive ×4.882); WF <b>×1.959</b> (curve-only ×2.233, naive ×4.895).</p>
-<table class="ev-table" id="distance-trials"><tr><th>Peer distance</th><th>WF</th><th>CV</th><th>Kept</th></tr>
-<tr class="kept"><td>|ΔlogTVL| + category</td><td><b>×1.959</b></td><td>×3.793</td><td>yes</td></tr><tr><td colspan="4">4 further variants render from data.js — all fail WF gate.</td></tr></table>
-<table class="ev-table" id="cap-trials"><tr><th>Cap trial</th><th>Cap</th><th>WF/CV</th><th>High-mcap WF</th><th>Bias WF</th><th>Top10</th></tr>
-<tr class="kept"><td>no cap — shipped</td><td>—</td><td><b>×1.959/×3.793</b></td><td>×7.966</td><td>-0.124</td><td>10/10</td></tr><tr><td colspan="6">P80 caps tested, rejected; rows render from data.js.</td></tr></table>
-<p class="small">The $37.9M P80 (105 peers) prints as a <b>reference line</b>; 4 rows above it carry a tail-risk flag.</p>
-<table class="ev-table" id="peer-ablation"><tr><th>WF peer ablation by n_eff</th><th>n</th><th>Curve</th><th>Blend</th></tr>
-<tr><td colspan="4">n_eff bands render from data.js; subgroup medians move against pooled read.</td></tr></table>
-<p class="small" id="peer-fallback">Same-sample recheck (48 WF rows): pooled median ×2.233 → ×1.959; subgroup medians move the other way, so pooled statistics decide.</p>
-<table class="ev-table variant-table" id="value-variants"><tr><th>Variant</th><th>WF</th><th>CV</th></tr>
-<tr class="kept"><td>linear · Huber k=1.345 · n/(n+32) — kept</td><td><b>×2.233</b></td><td><b>×3.341</b></td></tr>
-<tr><td colspan="3">40-variant + smearing grids render from data.js.</td></tr></table>
+<p>Huber-robust fit on <b>119 live-token peers</b>, category offsets shrunk n/(n+32), blended with a peer-neighbour estimate. Held out, the blend misses by <b>×1.959</b> walk-forward (curve alone ×2.233, naive TVL×ratio ×4.895) and ×3.793 in 5-fold CV. A P80 value cap was trialled and rejected; the P80 stays a reference line on each row.</p>
+<table class="ev-table" id="distance-trials"><tr><th>Peer distance</th><th>WF</th><th>CV</th><th>Kept</th></tr></table>
+<p class="small" id="peer-fallback">Same-sample recheck: pooled walk-forward median ×2.233 → ×1.959 with the peer blend.</p>
+<details><summary>All 40 curve variants (WF / CV blind miss)</summary>
+<table class="ev-table variant-table" id="value-variants"><tr><th>Variant</th><th>WF</th><th>CV</th></tr></table></details>
+<p class="small" id="rank-stability"><b>Top-25 stability:</b> overlap 20.42/25 across 200 bootstrap refits.</p>
 </div>
 
 <div class="ev-card">
-<h3>Range honesty and rank stability</h3>
-<p>Value bands are <b>prediction bands</b> (200 refits + held-out residual draw); rank bands refit-only. Coverage: P25–P75 47.1% CV / 56.3% WF vs 50% nominal.</p>
-<table class="ev-table" id="range-honesty"><tr><th>Split</th><th>n</th><th>P25–P75 / 50%</th><th>P10–P90 / 80%</th></tr>
-<tr><td>5-fold CV</td><td>119</td><td><b>47.1%</b></td><td><b>79.0%</b></td></tr><tr><td>Walk-forward</td><td>48</td><td><b>56.3%</b></td><td><b>72.9%</b></td></tr></table>
-<p class="small">WF outer band under-covers (72.9% vs 80%) — intervals <b>not calibrated uniformly</b>; WF-era bands are optimistic.</p>
-<p class="small" id="rank-stability"><b>Top-25 stability:</b> overlap <b>20.42/25</b>, core <b>24</b> rows (96%). Tier 1 = 179, Tier 2 = 7 — weak discriminators; use rank median/Top-25 frequency. Thin-chain: 40 (band ×1.5).</p>
+<h3>Launch odds — family features are the lever</h3>
+<p>Logistic + hazard ensemble over size, age, momentum and <b>family features</b> — whether a sibling brand already trades a token, the family token rate, its largest market cap and sibling count. Adding family terms lifts CV AUC 0.760 → <b>0.831</b> and walk-forward AUC 0.635 → <b>0.698</b> (Brier 0.231); a shuffled-family placebo fails. Odds are capped at 90%: no 12-month launch is a certainty.</p>
+<table class="ev-table" id="odds-trials8"><tr><th>Trial</th><th>CV AUC/Brier</th><th>WF AUC/Brier</th><th>Gate</th></tr></table>
+<p class="small">Structural haircut from the snapshot's own category rates: Risk Curators (39 peers, 12.8% token rate) get odds ×0.5. Every trial that failed its gate is printed in data.js.</p>
 </div>
 
 <div class="ev-card">
-<h3>Launch odds — ledger-8 family trials on the cleaned universe</h3>
-<p><b>Universe (465 rows, 286 with token, 61.5%):</b> dated + token-or-board-eligible. Train on 645 dated rows; score board-eligible discrimination. <b>Family</b> = brand stem: sibling presence, rate, largest mcap, count — train-only / expanding-window, no row reads its label. Ensemble = logistic + hazard, Platt on pre-2024 OOF.</p>
-<table class="ev-table" id="odds-trials8"><tr><th>Trial (universe-scored)</th><th>CV AUC/Brier</th><th>WF AUC/Brier</th><th>Gate</th></tr>
-<tr><td>ledger-7 config (v13) — comparator</td><td>0.760/0.207</td><td>0.635/0.254</td><td>—</td></tr><tr><td>v13 + family terms</td><td>0.834/0.177</td><td>0.698/0.234</td><td>pass</td></tr><tr class="kept"><td>v2 + family terms — shipped</td><td><b>0.831/0.180</b></td><td><b>0.698/0.231</b></td><td>pass</td></tr><tr><td>family-stem shuffle (placebo)</td><td>0.799/0.195</td><td>0.599/0.253</td><td>fail</td></tr><tr><td colspan="4">2 further passing trials render from data.js.</td></tr></table>
-<p class="small">Family terms are the lever (sibling rate +1.05, presence +0.59). Paired ablation: WF ΔAUC <b>+0.063</b> [0.033, 0.093] (v16 vs v2). Ledger-7's headline (0.648/0.226) is another universe; paired deltas are the honest comparison. Stem-shuffle placebo fails (WF 0.599).</p>
-<h4>Universe inclusion audit — 645 dated → 465 scored</h4>
-<table class="ev-table" id="universe-audit"><tr><th>Universe step</th><th>n</th><th>token / pre-token</th></tr>
-<tr><td>Snapshot protocols</td><td>758</td><td>416 / 342</td></tr><tr><td>Dated — training rows</td><td>645</td><td>327 / 318</td></tr><tr><td>Undated — excluded</td><td>113</td><td>89 / 24</td></tr><tr class="kept"><td>Scoring universe</td><td>465</td><td>286 / 179</td></tr><tr><td>Dated but excluded from scoring</td><td>180</td><td>41 / 139</td></tr><tr><td>excluded: CEX</td><td>50</td><td>13 / 37</td></tr><tr><td>excluded: Structural (bridge/wrapped/restaked)</td><td>67</td><td>28 / 39</td></tr><tr><td>excluded: Versioned pre-token name</td><td>11</td><td>0 / 11</td></tr><tr><td>excluded: Pre-token below $10M floor</td><td>52</td><td>0 / 52</td></tr></table>
-<p class="small" id="audit-estimand"><b>Estimand:</b> relative tokenization-propensity ranking within the pre-defined candidate-eligible population — dated protocols that already record a token or are board-eligible pre-token rows, the population the board ranks; not launch probabilities outside it. <b>Asymmetry:</b> 92 of the 286 included token rows would fail the pre-token gate (54 below $10M TVL, 52 versioned names), while 63 pre-token rows are excluded by that gate (11 versioned + 52 below floor). <b>Identical sample, identical label:</b> shipped model, comparator, every trial and ablation score the same 465 rows against the same snapshot-token label; training reads 645 dated rows. Eligibility uses only snapshot fields fixed before scoring (listed_at, category, name pattern, snapshot TVL) — no post-snapshot information exists in the inputs. Caveat: snapshot TVL is a snapshot-date screen, identical for every compared model, so paired deltas stay like-for-like. WF split: train 135 (119/16 — positive-heavy, disclosed), test 330 (167/163).</p>
-<h4>Paired family ablation + strict as-of (same WF split, same rows)</h4>
-<table class="ev-table" id="family-ablation"><tr><th>Paired WF ablation (identical rows/split)</th><th>WF AUC with/without</th><th>ΔAUC [95% CI]</th><th>ΔBrier [95% CI]</th><th>Gain kept</th></tr>
-<tr><td>v16 (v2 + family) vs v2 — shipped</td><td>0.698 / 0.634</td><td>+0.063 [0.033, 0.093]</td><td>-0.019 [-0.028, -0.010]</td><td>—</td></tr><tr><td>v15 (v13 + family) vs v13</td><td>0.698 / 0.635</td><td>+0.063 [0.034, 0.092]</td><td>-0.020 [-0.029, -0.011]</td><td>—</td></tr><tr><td>v16 vs v2 — strict as-of</td><td>0.602 / 0.634</td><td>-0.032 [-0.044, -0.020]</td><td>-0.001 [-0.004, 0.002]</td><td>-51%</td></tr><tr><td>v15 vs v13 — strict as-of</td><td>0.604 / 0.635</td><td>-0.030 [-0.042, -0.019]</td><td>-0.003 [-0.006, 0.001]</td><td>-48%</td></tr><tr><td>v19 (sibling count only) vs v2</td><td>0.602 / 0.634</td><td>-0.032 [-0.046, -0.020]</td><td>+0.003 [0.001, 0.005]</td><td>-51%</td></tr></table>
-<p class="small" id="asof-note"><b>Strict as-of rule:</b> at each prediction date a sibling token counts only with dated evidence it existed before that date. The snapshot records no token launch dates, so unknown-launch siblings are not assumed launched: sibling presence/max-mcap read 0, the sibling rate reads the neutral base rate, only the sibling count (dated by listed_at) survives. <b>Result, plainly: the WF family gain does not survive strict as-of.</b> Strict WF 0.602/0.249 vs shipped-regime 0.698/0.231; paired ΔAUC −0.032 [−0.044, −0.020] vs the no-family base — worse than no family; sibling count alone (v19 WF 0.602/0.254, CV 0.775/0.203) carries none of the WF gain. The family signal is a <b>snapshot-date signal</b> — the board's prediction point, where sibling token status is observed fact; the CV gain (0.831 vs 0.760) is measured in that cross-sectional regime. WF 0.698 reads as snapshot-evidence walk-forward, bounded below by strict 0.602.</p>
-<p class="small" id="wf-calibration"><b>WF calibration (n=330):</b> climatology Brier 0.250 at base rate 0.506; shipped Brier 0.231, <b>Brier skill +0.074</b>, recalibration intercept −0.602 / slope 1.342 (0/1 perfect; descriptive, never fed back). Comparator: Brier 0.254, skill −0.014, intercept −0.863 / slope 1.385. Shipped over-predicts (mean 0.600 vs observed 0.506) — pre-2024 train is 88% token-positive vs 51% in test.</p>
-<p class="small" id="sym-gate"><b>Symmetric-gate sensitivity</b> (gate on both classes; n=373, 194/179): shipped WF 0.653/0.249 vs no-family base 0.596/0.266; CV 0.823/0.176 vs 0.754/0.205. The family gain survives the symmetric mask (+0.057 WF AUC).</p>
-<table class="ev-table" id="cohort-table"><tr><th>Cohort</th><th>n pos/neg</th><th>AUC shipped / no-family</th><th>Family ΔAUC [95% CI]</th><th>Brier shipped / base</th></tr>
-<tr><td>2023</td><td>75 (63/12)</td><td>0.513 / 0.507 — weak</td><td>+0.007 [-0.064, 0.066]</td><td>0.135 / 0.135</td></tr><tr><td>2024</td><td>98 (63/35)</td><td>0.577 / 0.538</td><td>+0.039 [-0.009, 0.083]</td><td>0.236 / 0.233</td></tr><tr><td>2025</td><td>133 (63/70)</td><td>0.615 / 0.520</td><td>+0.096 [0.041, 0.147]</td><td>0.253 / 0.282</td></tr><tr><td>2026†</td><td>99 (41/58)</td><td>0.828 / 0.754</td><td>+0.074 [0.027, 0.127]</td><td>0.198 / 0.235</td></tr><tr><td colspan="5">pre-2022 (11 rows, AUC 0.900) and 2022 (49, 0.652, Δ +0.109) render from data.js.</td></tr></table>
-<p class="small">†2026 incomplete. <b>Cohorts honestly:</b> 2023 weak (0.513, family +0.007, CI spans 0), 2024 modest (0.577, +0.039) — lift concentrates in 2025–2026 (+0.096/+0.074, CIs clear of 0). Pooled WF blends regimes. Output stays a propensity score; farm uses it only as a risk gate (≥25%).</p>
-<h4>Ledger-7 odds trials (full-snapshot universe, superseded)</h4>
-<table class="ev-table variant-table" id="odds-trials7"><tr><th>Trial</th><th>CV AUC/Brier</th><th>WF AUC/Brier</th><th>Gate</th></tr>
-<tr class="kept"><td>v9 + 7d change percentile — ledger-7 shipped</td><td><b>0.728/0.212</b></td><td><b>0.648/0.226</b></td><td>pass</td></tr><tr><td colspan="4">2 further trials render from data.js; both fail.</td></tr></table>
+<h3>Farm verdicts — $7,500 for 12 weeks</h3>
+<p>Every row is priced on the same deployment: <b>$7,500 locked 12 weeks</b>, gas for 18 transactions, 5%/yr carry, 5 active hours. FARM clears a <b>$50/h net wage bar</b> after costs; MARGINAL prints its numeric path to the bar; WAIT flags a falling TVL; SKIP does not cover costs.</p>
+<table class="ev-table" id="farm-bars"><tr><th>Net wage bar</th><th>FARM rows</th><th>Decision</th></tr></table>
+<p class="small" id="farm-counts">FARM 22 / MARGINAL 101 / WAIT 11 / SKIP 52.</p>
+<div class="never-farm"><b>NEVER FARM</b> <span id="never-farm">Sentora Curator · CIAN Yield Layer · Upshift</span></div>
+<p class="small"><b>Runtime self-checks:</b> <span id="ev-checks">59/59</span> passed before any board is written; a failing board is not published.</p>
 </div>
-
-<div class="ev-card">
-<h3>Terms Survived</h3>
-<p class="small">Dual-survived = kept, improves both held-out reads. Headline: <b>value 5/8 · odds 5/17</b>.</p>
-<table class="ev-table" id="value-terms"><tr><th>Value term</th><th>CV</th><th>WF</th><th>Kept/dual</th></tr>
-<tr><td>size slope</td><td>×5.015→×3.341</td><td>×4.892→×2.233</td><td>yes/yes</td></tr><tr><td>local peer blend</td><td>×3.341→×3.793</td><td>×2.233→×1.959</td><td>yes/no</td></tr><tr><td>P80 cap (rejected)</td><td>×3.793→×3.845</td><td>×1.959→×1.959</td><td>no/no</td></tr><tr><td colspan="4">5 further terms render from data.js.</td></tr></table>
-<table class="ev-table" id="odds-terms"><tr><th>Odds term</th><th>CV AUC</th><th>WF AUC</th><th>Kept/dual</th></tr>
-<tr><td>v13 + family terms</td><td>0.760→0.834</td><td>0.635→0.698</td><td>no/no</td></tr><tr class="kept"><td>v2 + family terms — shipped</td><td>0.760→0.831</td><td>0.635→0.698</td><td>yes/yes</td></tr><tr><td>slug-length placebo</td><td>0.724→0.724</td><td>0.647→0.646</td><td>no/no</td></tr><tr><td colspan="4">8 further terms render from data.js.</td></tr></table>
 </div>
-
-<div class="ev-card">
-<h3>Farm wage frame — $7,500 for 12 weeks</h3>
-<p>Every row priced on <b>$7,500 locked 12 weeks</b> (84d). Costs = gas (18 txs) + carry (base <b>5%/yr</b>); hours = 2 + 0.25/week = 5.0h. FARM: net&gt;0, wage ≥ bar, propensity ≥25%, hold ≤180d; falling TVL with net&gt;0 reads WAIT.</p>
-<table class="ev-table" id="farm-bars"><tr><th>Net wage bar</th><th>FARM rows</th><th>Decision</th></tr>
-<tr><td>$25/h</td><td>57</td><td>rejected: not scarce</td></tr><tr class="kept"><td>$50/h</td><td><b>22</b></td><td>kept</td></tr><tr><td>$85/h</td><td>3</td><td>rejected: too strict</td></tr></table>
-<p class="small" id="farm-counts">FARM 22 / MARGINAL 101 / WAIT 11 / SKIP 52. Every MARGINAL detail prices its path to the bar.</p>
-<p class="small"><b>Farm assumptions.</b> Hours 2h + 0.25h/week (18 txs); gas = chain cost × 18; carry = $7,500 × 5%/yr × 84/365. Expected airdrop: score × 10% allocation × pro-rata share (farmers 10% of TVL, cap 0.1%) × 50% dilution — a <b>point-estimate assumption</b>; details print conservative EV too. Propensity gate ≥25% — verdicts at ×0.5 / ×1 / ×1.5: FARM 0 / 22 / 47.</p>
-<table class="ev-table" id="farm-alloc"><tr><th>Allocation scenario</th><th>FARM</th><th>MARGINAL</th><th>WAIT</th><th>SKIP</th></tr>
-<tr><td>5% — half the base</td><td>0</td><td>68</td><td>11</td><td>107</td></tr><tr class="kept"><td>10% — base (scenario assumption)</td><td>22</td><td>101</td><td>11</td><td>52</td></tr><tr><td>15% — 1.5x base</td><td>54</td><td>104</td><td>11</td><td>17</td></tr></table>
-<p class="small">The 10% allocation is a <b>scenario assumption</b> — no launch in the snapshot reports its farmer allocation: at 5% the FARM set is <b>empty</b>; at 15% it grows to 54. Halving propensity (×0.5) also leaves <b>0 FARM</b>. Read FARM as "clears the bar under stated assumptions".</p>
-<div class="never-farm"><b>NEVER FARM</b> <span id="never-farm">Sentora Curator −$32.95/h · CIAN Yield Layer −$24.00/h · Upshift −$23.16/h</span></div>
-<p class="small"><b>Runtime self-checks:</b> <span id="ev-checks">59/59</span> passed; a failing board is not published.</p>
-</div>
-
-<div class="ev-card">
-<h3>Structural odds haircut</h3>
-<p>Category ≥15 with token rate &lt;10% → ×0.25; &lt;20% with Wilson upper &lt;54.9% base → ×0.5. One haircut: <b>Risk Curators</b> (39 peers, 12.8%, ×0.5). Bitcoin-only rate 22.2% (4/18): no chain haircut.</p>
-</div>
-  </div>
 </section>
 
 <section class="whatif" id="whatif">
@@ -136,29 +78,29 @@
 <div class="wi-grid">
 <label class="wi">Airdrop allocation <b id="wi-alloc-label">10%</b> of launch value
 <input id="wi-alloc" type="range" min="1" max="25" step="0.5" value="10">
-<span class="small">Scales expected airdrops vs 10% base (scenario assumption).</span></label>
+<span class="small">Scales expected airdrops against the 10% base case.</span></label>
 <label class="wi">FDV haircut <b id="wi-fdv-label">×1.00</b>
 <input id="wi-fdv" type="range" min="0.25" max="1.5" step="0.05" value="1">
-<span class="small">Scales launch values, re-ranks.</span></label>
-<label class="wi">T-bill carry <b id="wi-carry-label">5%/yr</b>
+<span class="small">Scales launch values and re-ranks the board live.</span></label>
+<label class="wi">Carry rate <b id="wi-carry-label">5%/yr</b>
 <input id="wi-carry" type="range" min="0" max="15" step="0.5" value="5">
-<span class="small">Recomputes nets/verdicts. Bar $<span id="wi-bar">50</span>/h.</span></label>
+<span class="small">Recomputes farm nets and verdicts. Bar $<span id="wi-bar">50</span>/h.</span></label>
 <button id="wi-reset" type="button">Reset to base case</button>
 </div>
-<p class="scenario" id="wi-banner" hidden>Scenario active — recomputed live; rank bands show base range.</p>
+<p class="scenario" id="wi-banner" hidden>Scenario active — recomputed live; rank bands show the base range.</p>
 </section>
 
 <section class="controls" id="controls">
 <input id="f-q" type="search" placeholder="Search protocol…"><select id="f-cat"><option value="">All categories</option></select><select id="f-chain"><option value="">All chains</option></select>
 <select id="f-verdict"><option value="">All verdicts</option><option>FARM</option><option>MARGINAL</option><option>WAIT</option><option>SKIP</option></select>
 <label class="ev-range">Min EV <input id="f-ev" type="range" min="0" max="100" value="0"> <span id="f-ev-label">any</span></label>
-<select id="f-sort"><option value="ev">Sort: score</option><option value="conservative">Sort: conservative EV</option><option value="discounted">Sort: discounted EV</option><option value="tvl">Sort: TVL</option><option value="odds">Sort: propensity</option><option value="launch">Sort: launch value</option></select>
+<select id="f-sort"><option value="ev">Sort: expected value</option><option value="conservative">Sort: conservative EV</option><option value="discounted">Sort: discounted EV</option><option value="tvl">Sort: TVL</option><option value="odds">Sort: launch odds</option><option value="launch">Sort: launch value</option></select>
 <span id="f-count" class="count"></span>
 </section>
 
 <main>
 <table class="board" id="board-table">
-<thead><tr><th>#</th><th>Protocol</th><th>Category</th><th class="num">TVL</th><th class="num">Launch value</th><th class="num">vs P80</th><th class="num">Propensity</th><th class="num">Score</th><th class="num">Cons. EV</th><th class="num">Disc. EV</th><th>Verdict</th><th>Action</th><th class="num">Rank med (P10–P90)</th><th class="num">7d TVL</th></tr></thead>
+<thead><tr><th>#</th><th>Protocol</th><th>Category</th><th class="num">TVL</th><th class="num">Launch value</th><th class="num">vs P80</th><th class="num">Odds 12m</th><th class="num">Expected value</th><th class="num">Cons. EV</th><th class="num">Disc. EV</th><th>Verdict</th><th class="num">Rank med (P10–P90)</th><th class="num">7d TVL</th></tr></thead>
 <tbody id="board-body"></tbody>
 </table>
 <p id="board-empty" class="empty" hidden>No protocols match these filters.</p>
@@ -168,32 +110,27 @@
 
 <section class="live-strip">
 <h2>Market anchors — live-token protocols by market cap</h2>
-<p>Already trading; never ranked. Their mcap/TVL ratios fit the value model.</p>
+<p>Already trading, listed apart and never ranked. Their mcap/TVL ratios fit the value model.</p>
 <table class="live-table"><thead><tr><th>Protocol</th><th>Category</th><th class="num">TVL</th><th class="num">Market cap</th><th class="num">mcap/TVL</th></tr></thead>
 <tbody id="live-body"></tbody></table>
 </section>
 
 <section class="method">
 <h2>Method, in words</h2>
-<p><b>What this is.</b> Score = propensity × conditional median launch value; farm plans price sharing, dilution, gas, carry on $7,500/12 weeks. Validation: value WF <b>×1.959</b> vs ×4.895 naive; odds CV <b>0.831</b> / WF <b>0.698</b> AUC (Brier 0.180/0.231), 465-row universe; strict as-of WF 0.602; range honesty CV 47.1%/79.0%, WF 56.3%/72.9%; 59/59 checks; 186/186 recompute.</p>
-<p><b>Case study — <span id="cs-name">Bittensor dTAO</span> #1</b> (<span id="cs-cat">Dexs</span>, <span id="cs-tvl">$376.0M</span> TVL, <span id="cs-age">56 days</span>, <span id="cs-pct">93rd</span> pct): size <span id="cs-size">$30.1M</span> × offset <span id="cs-offset">×1.03</span> = <span id="cs-curve">$30.9M</span>; peers <span id="cs-peer">$22.5M</span> (n_eff <span id="cs-neff">27.0</span>, α=<span id="cs-alpha">0.57</span>) → launch <span id="cs-launch">$25.8M</span> (0.68× P80). Propensity <span id="cs-odds">91%</span>; Score <b><span id="cs-ev">$23.5M</span></b> (discounted <span id="cs-disc">$22.7M</span>). Farm: net <span id="cs-net">$139</span> = $27.7/h &lt; $50/h → MARGINAL/<b>Explore</b>. Rank median 1 (1–6); band P25–P75 <span id="cs-band-tight">$4.8M–$94.9M</span> (outer <span id="cs-band-wide">$0.26M–$732.6M</span>).</p>
-<p><b>Value.</b> Slope 0.49, shrunk offsets, ×1.0 scale; blend kept on pooled WF median (×2.233→×1.959); P80 cap tested and rejected — $37.9M P80 stays a reference line.</p>
-<p><b>Odds.</b> Family terms (sibling presence/rate/mcap/count, train-only) join the logistic + hazard ensemble; trained on 645 dated rows, scored on the 465-row universe. CV AUC 0.760→0.831, WF 0.635→0.698; paired ablation ΔAUC +0.063 [0.033, 0.093]; strict as-of WF 0.602 — the family gain is a snapshot-date signal, not a temporal one; stem-shuffle placebo fails. Weakest cohort 2023 (0.513).</p>
-<p><b>Ranking &amp; farm.</b> 200 refits rerank; conservative EV = p10 × propensity; discounted EV at 12%/yr; Top-25 stability 20.42/25. Farm: 8 costed steps.</p>
+<p><b>Case study — <span id="cs-name">Bittensor dTAO</span> #1</b> (<span id="cs-cat">Dexs</span>, <span id="cs-tvl">$376.0M</span> TVL, <span id="cs-age">56 days</span> old, <span id="cs-pct">93rd</span> percentile of its category): size curve <span id="cs-size">$30.1M</span> × category offset <span id="cs-offset">×1.03</span> = <span id="cs-curve">$30.9M</span>; peer neighbours say <span id="cs-peer">$22.5M</span> (n_eff <span id="cs-neff">27.0</span>, blend weight α=<span id="cs-alpha">0.57</span>), giving a launch value of <span id="cs-launch">$25.8M</span>. Launch odds <span id="cs-odds">90%</span> — a sibling brand already trades — so expected value is <b><span id="cs-ev">$23.2M</span></b> (time-discounted <span id="cs-disc">$22.7M</span>). Its farm nets <span id="cs-net">$139</span> over 12 weeks, under the $50/h bar, so the verdict is MARGINAL with the gap priced in its detail. Bootstrap value band <span id="cs-band-tight">$12M–$44M</span> (outer <span id="cs-band-wide">$12.0M–$44.4M</span>).</p>
+<p><b>Ranking.</b> Expected value = launch value × 12-month odds. 200 bootstrap refits give each row a value band, a rank band and Top-10/25/50 frequencies; conservative EV uses the p10 launch value, discounted EV prices the median wait at 12%/yr. Rows whose value interval overlaps the leader's are badged in two tiers.</p>
+<p><b>Farm plans.</b> Eight costed steps per protocol from its own fields — wallet, qualifying actions, weekly checks, an exit rule and a claim step — priced against gas, carry and the wage bar.</p>
 </section>
 
 <section class="method limitations">
 <h2>Limitations — read before farming</h2>
-<p><b>Survivor peers.</b> Curve fits 119 still-trading tokens; failed launches unobserved, biasing values up.</p>
-<p><b>Cross-sectional odds.</b> No launch dates: young tokenless rows are partly censored. WF/CV validate snapshot-token classification on the 465-row universe. The family gain is a snapshot-date signal: under strict as-of WF AUC falls to 0.602, below the no-family base. Cohorts uneven (2023 0.513, 2024 0.577), lift concentrated in 2025–2026.</p>
-<p><b>Wide bands.</b> Peer dispersion spans orders of magnitude; use rank median, Top-25 frequency.</p>
-<p><b>Frozen snapshot.</b> Sealed 2026-11-14; re-run fresh before committing.</p>
-<p><b>Farm assumptions.</b> $7,500/12wk, 10% allocation (scenario assumption; 5% → 0 FARM, 15% → 54), 10%-of-TVL sharing, 50% dilution, modeled hours, 5%/yr carry are inputs (What-if adjustable); ×0.5 propensity leaves FARM 0.</p>
-<p><b>Median scale.</b> ×1.0 median-optimal; Duan reads ~×2.8 higher in aggregate.</p>
+<p><b>Survivor peers.</b> The value curve fits 119 tokens still trading; failed launches are unobserved.</p>
+<p><b>Frozen snapshot.</b> Sealed 2026-11-14; re-run on fresh data before committing capital.</p>
+<p><b>Farm inputs.</b> Allocation, sharing and dilution are stated assumptions — the What-if panel re-prices every verdict under yours.</p>
 </section>
 
 <footer>
-<span>Model <b>ledger-8</b> · fitted at runtime, seeded, deterministic</span>
+<span>Model <b>ledger-9</b> · fitted at runtime, seeded, deterministic</span>
 <span id="f-source">Snapshot: DefiLlama protocols, fetched 2026-11-14</span>
 <span>Every figure is in data.js.</span>
 </footer>

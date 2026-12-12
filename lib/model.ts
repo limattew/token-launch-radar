@@ -779,9 +779,16 @@ const PEER_C = 0.5;
 interface PeerDist { a: number; b: number; c: number }
 const SHIPPED_DIST: PeerDist = { a: PEER_A, b: PEER_B, c: PEER_C };
 
+const chainSetCache = new WeakMap<string[], Set<string>>();
+function chainSet(chains: string[]): Set<string> {
+  let s = chainSetCache.get(chains);
+  if (s === undefined) { s = new Set(chains); chainSetCache.set(chains, s); }
+  return s;
+}
+
 function jaccardDist(a: string[], b: string[]): number {
-  const sa = new Set(a);
-  const sb = new Set(b);
+  const sa = chainSet(a);
+  const sb = chainSet(b);
   if (sa.size === 0 && sb.size === 0) return 0;
   let inter = 0;
   for (const c of sa) if (sb.has(c)) inter++;
@@ -791,23 +798,34 @@ function jaccardDist(a: string[], b: string[]): number {
 
 interface PeerPrediction { logValue: number; nEff: number; minDist: number }
 
+const peerYOrderCache = new WeakMap<Peer[], number[]>();
 function peerPredictLog(trainPeers: Peer[], tvl: number, cat: string | null, chains: string[], h: number, dist: PeerDist = SHIPPED_DIST): PeerPrediction {
   const x = Math.log10(Math.max(tvl, 1));
   const c = cat ?? 'Uncategorized';
-  const weighted = trainPeers.map((q) => {
+  const ws = new Float64Array(trainPeers.length);
+  let minDist = Infinity;
+  let sumW = 0;
+  let sumW2 = 0;
+  for (let t = 0; t < trainPeers.length; t++) {
+    const q = trainPeers[t]!;
     const d = dist.a * Math.abs(x - q.x) + dist.b * (q.cat === c ? 0 : 1) + dist.c * jaccardDist(chains, q.p.chains);
-    return { y: q.y, w: Math.exp(-d / h), d };
-  });
-  const minDist = weighted.reduce((m, q) => Math.min(m, q.d), Infinity);
-  const sumW = weighted.reduce((s, q) => s + q.w, 0);
-  const sumW2 = weighted.reduce((s, q) => s + q.w * q.w, 0);
+    const w = Math.exp(-d / h);
+    ws[t] = w;
+    if (d < minDist) minDist = d;
+    sumW += w;
+    sumW2 += w * w;
+  }
   const nEff = sumW2 > 0 ? (sumW * sumW) / sumW2 : 0;
-  const sorted = weighted.slice().sort((a, b) => a.y - b.y);
+  let yOrder = peerYOrderCache.get(trainPeers);
+  if (yOrder === undefined) {
+    yOrder = trainPeers.map((_, t) => t).sort((a, b) => trainPeers[a]!.y - trainPeers[b]!.y || a - b);
+    peerYOrderCache.set(trainPeers, yOrder);
+  }
   let cum = 0;
-  let logValue = sorted.length > 0 ? sorted[sorted.length - 1]!.y : 0;
-  for (const q of sorted) {
-    cum += q.w;
-    if (cum >= sumW / 2) { logValue = q.y; break; }
+  let logValue = yOrder.length > 0 ? trainPeers[yOrder[yOrder.length - 1]!]!.y : 0;
+  for (const t of yOrder) {
+    cum += ws[t]!;
+    if (cum >= sumW / 2) { logValue = trainPeers[t]!.y; break; }
   }
   return { logValue, nEff, minDist: Number.isFinite(minDist) ? minDist : 0 };
 }
@@ -1186,12 +1204,18 @@ type OddsVersion = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 
  * never the label, so the grouping itself cannot leak.
  */
 const FAMILY_STOP_STEMS = new Set(['the', 'a', 'an']);
+const familyStemCache = new WeakMap<SnapshotProtocol, string>();
 export function familyStem(p: SnapshotProtocol): string {
+  const cached = familyStemCache.get(p);
+  if (cached !== undefined) return cached;
   const cleaned = p.name.replace(VERSIONED, '').trim().toLowerCase();
   const tokens = cleaned.split(/[\s\-_/]+/).filter((t) => t.length > 0);
-  if (tokens.length === 0) return p.slug.split('-')[0] ?? p.slug;
-  if (FAMILY_STOP_STEMS.has(tokens[0]!) && tokens.length > 1) return `${tokens[0]}-${tokens[1]}`;
-  return tokens[0]!;
+  let stem: string;
+  if (tokens.length === 0) stem = p.slug.split('-')[0] ?? p.slug;
+  else if (FAMILY_STOP_STEMS.has(tokens[0]!) && tokens.length > 1) stem = `${tokens[0]}-${tokens[1]}`;
+  else stem = tokens[0]!;
+  familyStemCache.set(p, stem);
+  return stem;
 }
 
 /**
@@ -1275,6 +1299,9 @@ function decayWeights(protocols: SnapshotProtocol[], trainList: number[], pointD
  * sees earlier test rows' labels only as the snapshot records them; the walk-forward split is
  * where this mode is used). Rows with no listed_at get the training global rate.
  */
+interface ExtraFeature { pct: number; share: number; knn: number; changePct: number; famHas: number; famRate: number; famMaxLogMcap: number; famLogN: number }
+const extraFeaturesCache = new WeakMap<SnapshotProtocol[], Map<string, ExtraFeature[]>>();
+
 function oddsFeatures(protocols: SnapshotProtocol[], asOf: string, trainIdx: Set<number>, version: OddsVersion, rateMode: 'train' | 'expanding', famMode: 'snapshot' | 'strict' = 'snapshot'): number[][] {
   const ages = protocols.map((p) => ageDays(asOf, p.listed_at));
   const knownAges = ages.filter((a): a is number => a !== null);
@@ -1386,91 +1413,210 @@ function oddsFeatures(protocols: SnapshotProtocol[], asOf: string, trainIdx: Set
   const sdTvl = sdOf(trainList.map((i) => logTvls[i]!));
   const sdAge = sdOf(trainList.map((i) => logAges[i]!));
   const datedIdx = protocols.map((p, i) => i).filter((i) => protocols[i]!.listed_at !== null);
-  const shuffledStems = shuffled(protocols.map((p) => familyStem(p)), rng(777));
-  const extraFeatures = protocols.map((p, i) => {
-    const c = p.category ?? 'Uncategorized';
-    const peersInCat = (catLogTvls.get(c) ?? []).slice();
-    if (trainIdx.has(i)) {
-      const at = peersInCat.indexOf(logTvls[i]!);
-      if (at >= 0) peersInCat.splice(at, 1);
+  // Extra features depend only on the training set, the rate mode and the family variant —
+  // not on the odds version beyond that variant — so identical (train, mode, variant)
+  // requests across versions and trials share one computation. The values below are the
+  // same quantities the direct per-row pool scans produced: category percentiles and
+  // change percentiles read sorted reference arrays by binary search, the kNN keeps a
+  // bounded best-15 under the same (distance, index) order (squared distance orders
+  // identically), and family aggregates group the pool by stem once (leave-one-out by
+  // subtracting the row itself, expanding mode by date-group prefixes).
+  const famVariant = version < 15 ? 'none' : `${version === 18 ? 'shuf' : 'real'}-${famMode}`;
+  const extraKey = `${rateMode}|${famVariant}|${[...trainIdx].sort((a, b) => a - b).join(',')}`;
+  let extraByKey = extraFeaturesCache.get(protocols);
+  if (extraByKey === undefined) { extraByKey = new Map(); extraFeaturesCache.set(protocols, extraByKey); }
+  let extraFeatures = extraByKey.get(extraKey);
+  if (extraFeatures === undefined) {
+    const lowerBound = (xs: number[], v: number): number => {
+      let lo = 0; let hi = xs.length;
+      while (lo < hi) { const mid = (lo + hi) >> 1; if (xs[mid]! < v) lo = mid + 1; else hi = mid; }
+      return lo;
+    };
+    const upperBound = (xs: number[], v: number): number => {
+      let lo = 0; let hi = xs.length;
+      while (lo < hi) { const mid = (lo + hi) >> 1; if (xs[mid]! <= v) lo = mid + 1; else hi = mid; }
+      return lo;
+    };
+    const cats = protocols.map((p) => p.category ?? 'Uncategorized');
+    const toks = protocols.map((p) => hasToken(p));
+    const sortedCatTvls = new Map<string, number[]>();
+    for (const [c, arr] of catLogTvls) sortedCatTvls.set(c, arr.slice().sort((a, b) => a - b));
+    const trainChanges = new Map<string, number[]>();
+    for (const j of trainList) {
+      const ch = protocols[j]!.change_7d;
+      if (ch === null) continue;
+      const arr = trainChanges.get(cats[j]!) ?? [];
+      arr.push(ch);
+      trainChanges.set(cats[j]!, arr);
     }
-    const pct = peersInCat.length > 0
-      ? peersInCat.filter((x) => x <= logTvls[i]!).length / peersInCat.length
-      : 0.5;
-    const share = clamp(p.tvl_usd / Math.max(catTvlSum.get(c) ?? p.tvl_usd, 1), 0, 1);
-    const pool = rateMode === 'expanding' && p.listed_at !== null
-      ? datedIdx.filter((j) => j !== i && protocols[j]!.listed_at! < p.listed_at!)
-      : trainList.filter((j) => j !== i);
-    const neighbours = pool
-      .map((j) => {
-        const dt = (logTvls[i]! - logTvls[j]!) / sdTvl;
-        const da = (logAges[i]! - logAges[j]!) / sdAge;
-        const dc = (protocols[j]!.category ?? 'Uncategorized') === c ? 0 : 2;
-        return { j, d: Math.sqrt(dt * dt + da * da + dc) };
-      })
-      .sort((a, b) => a.d - b.d || a.j - b.j)
-      .slice(0, 15);
-    const knnTok = neighbours.filter((q) => hasToken(protocols[q.j]!)).length;
-    const knn = neighbours.length > 0 ? (knnTok + 5 * globalRate) / (neighbours.length + 5) : globalRate;
-    // ledger-7 growth percentile: mid-rank percentile of change_7d among same-category
-    // reference rows with a recorded change (train-only / expanding pool, LOO by
-    // construction); a null change or an empty reference set reads the neutral 0.5.
-    let changePct = 0.5;
-    if (p.change_7d !== null) {
-      const refChanges = pool
-        .filter((j) => (protocols[j]!.category ?? 'Uncategorized') === c && protocols[j]!.change_7d !== null)
-        .map((j) => protocols[j]!.change_7d!);
-      if (refChanges.length > 0) {
-        const less = refChanges.filter((v) => v < p.change_7d!).length;
-        const equal = refChanges.filter((v) => v === p.change_7d!).length;
-        changePct = (less + 0.5 * equal) / refChanges.length;
-      }
-    }
-    // ledger-8 family features: sibling products of the same brand stem. The pool follows
-    // the same discipline as the category rate — train mode reads the training universe
-    // only (leave-one-out by construction), expanding mode reads dated protocols listed
-    // strictly before the row (same-date rows never see each other). A row's own token
-    // status never enters its own family features.
-    // Two evidence regimes for the sibling TOKEN terms. 'snapshot' (shipped): a sibling
-    // listed before the row counts with its snapshot token status and mcap — correct for
-    // the board's prediction point (the snapshot date), where sibling token status is an
-    // observed fact, but an upper bound on what was knowable at the row's listing date,
-    // because the snapshot records no token launch dates. 'strict' (as-of audit): a
-    // sibling token counts only with dated evidence it existed before the row's date;
-    // the snapshot carries no launch dates, so under the conservative rule no sibling
-    // token counts — famHas and famMaxLogMcap read 0 and famRate reads the neutral
-    // training base rate (unknown-launch siblings are not assumed to have launched, and
-    // are not counted as tokenless either). The sibling COUNT survives in both regimes:
-    // protocol existence is dated by listed_at, so famLogN is as-of clean.
-    let famHas = 0;
-    let famRate = globalRate;
-    let famMaxLogMcap = 0;
-    let famLogN = 0;
-    if (version >= 15) {
-      // v18 is the family placebo: brand stems permuted across protocols with a fixed
-      // seed, so the grouping carries no brand information; it must fail the gate.
-      const stemOf = (j: number): string => (version === 18 ? shuffledStems[j]! : familyStem(protocols[j]!));
-      const stem = stemOf(i);
-      const famPool = rateMode === 'expanding' && p.listed_at !== null
-        ? datedIdx.filter((j) => j !== i && protocols[j]!.listed_at! < p.listed_at!)
-        : trainList.filter((j) => j !== i);
-      let n = 0;
-      let tok = 0;
-      for (const j of famPool) {
-        if (stemOf(j) !== stem) continue;
-        n++;
-        if (famMode !== 'strict' && hasToken(protocols[j]!)) {
-          tok++;
-          const m = protocols[j]!.mcap_usd;
-          if (m !== null) famMaxLogMcap = Math.max(famMaxLogMcap, Math.log10(Math.max(m, 1)));
+    for (const arr of trainChanges.values()) arr.sort((a, b) => a - b);
+    const datedSorted = datedIdx.slice().sort((a, b) => {
+      const da = protocols[a]!.listed_at!; const db = protocols[b]!.listed_at!;
+      return da < db ? -1 : da > db ? 1 : a - b;
+    });
+    const datedDates = datedSorted.map((j) => protocols[j]!.listed_at!);
+    const expandingCount = (date: string): number => {
+      let lo = 0; let hi = datedDates.length;
+      while (lo < hi) { const mid = (lo + hi) >> 1; if (datedDates[mid]! < date) lo = mid + 1; else hi = mid; }
+      return lo;
+    };
+    // Family aggregates. Train mode groups the training rows by stem (top two token
+    // mcaps kept so leave-one-out can drop the row's own); expanding mode walks date
+    // groups, scoring each group from the prefix aggregates before adding it.
+    const stems = version === 18
+      ? shuffled(protocols.map((p) => familyStem(p)), rng(777))
+      : protocols.map((p) => familyStem(p));
+    interface FamAgg { n: number; tok: number; max1: number; max1Idx: number; max2: number }
+    const famAdd = (agg: FamAgg, j: number): void => {
+      agg.n++;
+      if (toks[j]) {
+        agg.tok++;
+        const m = protocols[j]!.mcap_usd;
+        if (m !== null) {
+          const lm = Math.log10(Math.max(m, 1));
+          if (lm > agg.max1) { agg.max2 = agg.max1; agg.max1 = lm; agg.max1Idx = j; }
+          else if (lm > agg.max2) agg.max2 = lm;
         }
       }
-      famHas = tok > 0 ? 1 : 0;
-      famRate = famMode === 'strict' ? globalRate : (tok + 5 * globalRate) / (n + 5);
-      famLogN = Math.log10(1 + n);
+    };
+    const famTrain = new Map<string, FamAgg>();
+    if (version >= 15) {
+      for (const j of trainList) {
+        const s = stems[j]!;
+        const agg = famTrain.get(s) ?? { n: 0, tok: 0, max1: 0, max1Idx: -1, max2: 0 };
+        famAdd(agg, j);
+        famTrain.set(s, agg);
+      }
     }
-    return { pct, share, knn, changePct, famHas, famRate, famMaxLogMcap, famLogN };
-  });
+    const famOf = (agg: FamAgg | undefined, selfIdx: number, selfInPool: boolean): { n: number; tok: number; max: number } => {
+      if (agg === undefined) return { n: 0, tok: 0, max: 0 };
+      if (!selfInPool) return { n: agg.n, tok: agg.tok, max: agg.max1 };
+      return {
+        n: agg.n - 1,
+        tok: agg.tok - (toks[selfIdx] ? 1 : 0),
+        max: agg.max1Idx === selfIdx ? agg.max2 : agg.max1,
+      };
+    };
+    const famExpanding = new Map<number, { n: number; tok: number; max: number }>();
+    const changeExpanding = new Map<number, number>();
+    if (rateMode === 'expanding') {
+      const runFam = new Map<string, FamAgg>();
+      const runChanges = new Map<string, number[]>();
+      let k = 0;
+      while (k < datedSorted.length) {
+        const date = datedDates[k]!;
+        const group: number[] = [];
+        while (k < datedSorted.length && datedDates[k] === date) { group.push(datedSorted[k]!); k++; }
+        for (const i of group) {
+          if (version >= 15) famExpanding.set(i, famOf(runFam.get(stems[i]!), i, false));
+          const v = protocols[i]!.change_7d;
+          if (v !== null) {
+            const ref = runChanges.get(cats[i]!) ?? [];
+            if (ref.length > 0) {
+              const less = lowerBound(ref, v);
+              changeExpanding.set(i, (less + 0.5 * (upperBound(ref, v) - less)) / ref.length);
+            }
+          }
+        }
+        for (const j of group) {
+          if (version >= 15) {
+            const s = stems[j]!;
+            const agg = runFam.get(s) ?? { n: 0, tok: 0, max1: 0, max1Idx: -1, max2: 0 };
+            famAdd(agg, j);
+            runFam.set(s, agg);
+          }
+          const ch = protocols[j]!.change_7d;
+          if (ch !== null) {
+            const arr = runChanges.get(cats[j]!) ?? [];
+            arr.splice(lowerBound(arr, ch), 0, ch);
+            runChanges.set(cats[j]!, arr);
+          }
+        }
+      }
+    }
+    extraFeatures = protocols.map((p, i) => {
+      const c = cats[i]!;
+      const sortedCat = sortedCatTvls.get(c) ?? [];
+      const inTrain = trainIdx.has(i);
+      const pctLen = inTrain ? sortedCat.length - 1 : sortedCat.length;
+      const pct = pctLen > 0
+        ? (upperBound(sortedCat, logTvls[i]!) - (inTrain ? 1 : 0)) / pctLen
+        : 0.5;
+      const share = clamp(p.tvl_usd / Math.max(catTvlSum.get(c) ?? p.tvl_usd, 1), 0, 1);
+      const expanding = rateMode === 'expanding' && p.listed_at !== null;
+      const poolSize = expanding ? expandingCount(p.listed_at!) : trainList.length;
+      const bestJ: number[] = [];
+      const bestD2: number[] = [];
+      for (let t = 0; t < poolSize; t++) {
+        const j = expanding ? datedSorted[t]! : trainList[t]!;
+        if (!expanding && j === i) continue;
+        const dt = (logTvls[i]! - logTvls[j]!) / sdTvl;
+        const da = (logAges[i]! - logAges[j]!) / sdAge;
+        const d2 = dt * dt + da * da + (cats[j] === c ? 0 : 2);
+        let pos = bestJ.length;
+        while (pos > 0 && (bestD2[pos - 1]! > d2 || (bestD2[pos - 1]! === d2 && bestJ[pos - 1]! > j))) pos--;
+        if (pos < 15) {
+          bestJ.splice(pos, 0, j);
+          bestD2.splice(pos, 0, d2);
+          if (bestJ.length > 15) { bestJ.pop(); bestD2.pop(); }
+        }
+      }
+      const knnTok = bestJ.filter((j) => toks[j]).length;
+      const knn = bestJ.length > 0 ? (knnTok + 5 * globalRate) / (bestJ.length + 5) : globalRate;
+      // ledger-7 growth percentile: mid-rank percentile of change_7d among same-category
+      // reference rows with a recorded change (train-only / expanding pool, LOO by
+      // construction); a null change or an empty reference set reads the neutral 0.5.
+      let changePct = 0.5;
+      if (p.change_7d !== null) {
+        if (expanding) {
+          changePct = changeExpanding.get(i) ?? 0.5;
+        } else {
+          const ref = trainChanges.get(c) ?? [];
+          const refLen = inTrain ? ref.length - 1 : ref.length;
+          if (refLen > 0) {
+            const less = lowerBound(ref, p.change_7d);
+            const equal = upperBound(ref, p.change_7d) - less - (inTrain ? 1 : 0);
+            changePct = (less + 0.5 * equal) / refLen;
+          }
+        }
+      }
+      // ledger-8 family features: sibling products of the same brand stem. The pool follows
+      // the same discipline as the category rate — train mode reads the training universe
+      // only (leave-one-out by construction), expanding mode reads dated protocols listed
+      // strictly before the row (same-date rows never see each other). A row's own token
+      // status never enters its own family features.
+      // Two evidence regimes for the sibling TOKEN terms. 'snapshot' (shipped): a sibling
+      // listed before the row counts with its snapshot token status and mcap — correct for
+      // the board's prediction point (the snapshot date), where sibling token status is an
+      // observed fact, but an upper bound on what was knowable at the row's listing date,
+      // because the snapshot records no token launch dates. 'strict' (as-of audit): a
+      // sibling token counts only with dated evidence it existed before the row's date;
+      // the snapshot carries no launch dates, so under the conservative rule no sibling
+      // token counts — famHas and famMaxLogMcap read 0 and famRate reads the neutral
+      // training base rate (unknown-launch siblings are not assumed to have launched, and
+      // are not counted as tokenless either). The sibling COUNT survives in both regimes:
+      // protocol existence is dated by listed_at, so famLogN is as-of clean.
+      let famHas = 0;
+      let famRate = globalRate;
+      let famMaxLogMcap = 0;
+      let famLogN = 0;
+      if (version >= 15) {
+        // v18 is the family placebo: brand stems permuted across protocols with a fixed
+        // seed, so the grouping carries no brand information; it must fail the gate.
+        const fam = expanding
+          ? (famExpanding.get(i) ?? { n: 0, tok: 0, max: 0 })
+          : famOf(famTrain.get(stems[i]!), i, inTrain);
+        if (famMode !== 'strict') {
+          famHas = fam.tok > 0 ? 1 : 0;
+          famRate = (fam.tok + 5 * globalRate) / (fam.n + 5);
+          famMaxLogMcap = fam.max;
+        }
+        famLogN = Math.log10(1 + fam.n);
+      }
+      return { pct, share, knn, changePct, famHas, famRate, famMaxLogMcap, famLogN };
+    });
+    extraByKey.set(extraKey, extraFeatures);
+  }
   return protocols.map((p, i) => {
     const age = ages[i]!;
     const c = p.category ?? 'Uncategorized';
@@ -1949,16 +2095,22 @@ function fitOdds(X: number[][], y: number[], lambda: number = 1.0, weights?: num
     const g = new Array(d + 1).fill(0) as number[];
     const H: number[][] = Array.from({ length: d + 1 }, () => new Array(d + 1).fill(0) as number[]);
     for (let i = 0; i < n; i++) {
+      const zi = Z[i]!;
       let z = beta[0]!;
-      for (let j = 0; j < d; j++) z += beta[j + 1]! * Z[i]![j]!;
+      for (let j = 0; j < d; j++) z += beta[j + 1]! * zi[j]!;
       const p = sigmoid(z);
       const sw = weights?.[i] ?? 1;
       const w = sw * Math.max(p * (1 - p), 1e-6);
       const r = sw * (y[i]! - p);
       g[0]! += r;
-      for (let j = 0; j < d; j++) g[j + 1]! += r * Z[i]![j]!;
-      const row = [1, ...Z[i]!];
-      for (let a = 0; a <= d; a++) for (let b = 0; b <= d; b++) H[a]![b]! += w * row[a]! * row[b]!;
+      for (let j = 0; j < d; j++) g[j + 1]! += r * zi[j]!;
+      // row = [1, ...zi] inlined; products keep the original association order.
+      for (let a = 0; a <= d; a++) {
+        const wa = w * (a === 0 ? 1 : zi[a - 1]!);
+        const Ha = H[a]!;
+        Ha[0]! += wa * 1;
+        for (let b = 1; b <= d; b++) Ha[b]! += wa * zi[b - 1]!;
+      }
     }
     for (let j = 1; j <= d; j++) { g[j]! -= lambda * beta[j]!; H[j]![j]! += lambda; }
     // solve H * step = g by Gaussian elimination
@@ -2008,22 +2160,41 @@ function brier(scores: number[], y: number[]): number {
 
 /** Mann-Whitney AUC in O(n log n) with mid-ranks for ties; NaN on a single-class sample.
  *  Identical in value to the pairwise auc() above, fast enough for bootstrap replicates. */
+const aucOrderCache = new WeakMap<number[], number[]>();
 function aucFast(scores: number[], y: number[], idx: number[]): number {
-  const items = idx.map((i) => ({ s: scores[i]!, y: y[i]! }));
-  const n1 = items.reduce((s, q) => s + q.y, 0);
-  const n0 = items.length - n1;
-  if (n0 === 0 || n1 === 0) return NaN;
-  items.sort((a, b) => a.s - b.s);
-  let rankSumPos = 0;
-  let i = 0;
-  while (i < items.length) {
-    let j = i;
-    while (j + 1 < items.length && items[j + 1]!.s === items[i]!.s) j++;
-    const midRank = (i + 1 + j + 1) / 2;
-    for (let k = i; k <= j; k++) if (items[k]!.y === 1) rankSumPos += midRank;
-    i = j + 1;
+  // Counting form of the mid-rank AUC: walk the scores in ascending order (cached per
+  // score array), tallying how many resampled positives/negatives fall in each tie
+  // group. wins = sum over groups of posInGroup * (negBefore + 0.5 * negInGroup),
+  // identical in value to the pairwise/mid-rank definitions.
+  let order = aucOrderCache.get(scores);
+  if (order === undefined) {
+    order = scores.map((_, i) => i).sort((a, b) => scores[a]! - scores[b]! || a - b);
+    aucOrderCache.set(scores, order);
   }
-  return (rankSumPos - (n1 * (n1 + 1)) / 2) / (n0 * n1);
+  const counts = new Map<number, number>();
+  for (const i of idx) counts.set(i, (counts.get(i) ?? 0) + 1);
+  let n1 = 0;
+  for (const [i, c] of counts) if (y[i] === 1) n1 += c;
+  const n0 = idx.length - n1;
+  if (n0 === 0 || n1 === 0) return NaN;
+  let wins = 0;
+  let negBefore = 0;
+  let k = 0;
+  while (k < order.length) {
+    let j = k;
+    while (j + 1 < order.length && scores[order[j + 1]!] === scores[order[k]!]) j++;
+    let posIn = 0;
+    let negIn = 0;
+    for (let t = k; t <= j; t++) {
+      const c = counts.get(order[t]!) ?? 0;
+      if (c === 0) continue;
+      if (y[order[t]!] === 1) posIn += c; else negIn += c;
+    }
+    wins += posIn * (negBefore + 0.5 * negIn);
+    negBefore += negIn;
+    k = j + 1;
+  }
+  return wins / (n0 * n1);
 }
 
 interface DeltaResult {

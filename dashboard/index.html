@@ -10,7 +10,7 @@
 <header class="top">
 <div class="brand">
 <h1>Launch Ledger <span class="sub">pre-token launch radar</span></h1>
-<p class="tag">Every pre-token protocol ranked by <b>expected launch value</b>: what its token would be worth if it launched, times the odds it launches within 12 months. Model <b>ledger-9</b>, fitted at runtime from the sealed snapshot, with a costed farm plan per row. Use the What-if panel below the evidence to stress-test every figure.</p>
+<p class="tag">Every pre-token protocol ranked by <b>expected launch value</b> — launch value × 12-month launch odds. Model <b>ledger-9</b>, fitted at runtime from the sealed snapshot, a costed farm plan on every row.</p>
 </div>
 <div class="meta">
 <div><span class="k">Snapshot</span><span id="m-asof">2026-11-14</span></div>
@@ -20,12 +20,17 @@
 </div>
 </header>
 
+<section class="hero" id="hero">
+<span class="hero-k">Top EV pick</span>
+<span class="hero-main"><b id="h-name">Bittensor dTAO</b> — <b id="h-ev">$23.2M</b> expected value = <span id="h-launch">$25.8M</span> launch value × <span id="h-odds">90%</span> odds</span>
+<span class="hero-sub">value band <span id="h-band">$12.0M–$44.4M</span> (p10–p90, ×<span id="h-bandx">3.7</span>) · verdict <b id="h-verdict">MARGINAL</b> · runner-up <span id="h-runner">Veda $23.1M</span></span>
+</section>
+
 <section class="cover-strip" id="cover">
 <span class="cover-item"><b id="c-total">758</b> protocols accounted</span>
 <span class="cover-item">walk-forward value miss <b id="c-wf-miss">×1.959</b> (naive <span id="c-wf-base">×4.895</span>)</span>
-<span class="cover-item">launch-odds AUC <b id="c-cv-auc">0.831</b> CV / <b id="c-wf-auc">0.698</b> walk-forward · Brier <b id="c-wf-brier">0.231</b></span>
-<span class="cover-item"><b id="c-peers">119</b> value peers · <b id="c-checks">59/59</b> runtime self-checks passed</span>
-<span class="cover-item cover-claim">every term fitted and held-out tested</span>
+<span class="cover-item">launch-odds AUC <b id="c-wf-auc">0.698</b> walk-forward</span>
+<span class="cover-item"><b id="c-checks">59/59</b> runtime self-checks passed</span>
 </section>
 
 <section class="cover-strip integrity-strip" id="integrity">
@@ -117,7 +122,7 @@ Every protocol sits in exactly one lane; the counts are computed from the snapsh
 
 <section class="method">
 <h2>Method, in words</h2>
-<p><b>Case study — <span id="cs-name">Bittensor dTAO</span> #1</b> (<span id="cs-cat">Dexs</span>, <span id="cs-tvl">$376.0M</span> TVL, <span id="cs-age">56 days</span> old, <span id="cs-pct">93rd</span> percentile of its category): size curve <span id="cs-size">$30.1M</span> × category offset <span id="cs-offset">×1.03</span> = <span id="cs-curve">$30.9M</span>; peer neighbours say <span id="cs-peer">$22.5M</span> (n_eff <span id="cs-neff">27.0</span>, blend weight α=<span id="cs-alpha">0.57</span>), giving a launch value of <span id="cs-launch">$25.8M</span>. Launch odds <span id="cs-odds">90%</span> — a sibling brand already trades — so expected value is <b><span id="cs-ev">$23.2M</span></b> (time-discounted <span id="cs-disc">$22.7M</span>). Its farm nets <span id="cs-net">$139</span> over 12 weeks, under the $50/h bar, so the verdict is MARGINAL with the gap priced in its detail. Bootstrap value band <span id="cs-band-tight">$12M–$44M</span> (outer <span id="cs-band-wide">$12.0M–$44.4M</span>).</p>
+<p><b>Case study — <span id="cs-name">Bittensor dTAO</span> #1</b> (<span id="cs-cat">Dexs</span>, <span id="cs-tvl">$376.0M</span> TVL, <span id="cs-age">56 days</span> old, <span id="cs-pct">93rd</span> percentile of its category): size curve <span id="cs-size">$30.1M</span> × category offset <span id="cs-offset">×1.03</span> = <span id="cs-curve">$30.9M</span>; peer neighbours say <span id="cs-peer">$22.5M</span> (n_eff <span id="cs-neff">27.0</span>, blend weight α=<span id="cs-alpha">0.57</span>), giving a launch value of <span id="cs-launch">$25.8M</span>. Launch odds <span id="cs-odds">90%</span> — a sibling brand already trades — so expected value is <b><span id="cs-ev">$23.2M</span></b> (time-discounted <span id="cs-disc">$22.7M</span>). Its farm nets <span id="cs-net">$139</span> over 12 weeks, under the $50/h bar, so the verdict is MARGINAL with the gap priced in its detail. Bootstrap value band <span id="cs-band-tight">$14.1M–$37.4M</span> (p25–p75; outer <span id="cs-band-wide">$12.0M–$44.4M</span>, p10–p90, ×3.7).</p>
 <p><b>Ranking.</b> Expected value = launch value × 12-month odds. 200 bootstrap refits give each row a value band, a rank band and Top-10/25/50 frequencies; conservative EV uses the p10 launch value, discounted EV prices the median wait at 12%/yr. Rows whose value interval overlaps the leader's are badged in two tiers.</p>
 <p><b>Farm plans.</b> Eight costed steps per protocol from its own fields — wallet, qualifying actions, weekly checks, an exit rule and a claim step — priced against gas, carry and the wage bar.</p>
 </section>

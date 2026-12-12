@@ -27,7 +27,7 @@ var x3 = function (n) { return '×' + Number(n).toFixed(3); };
 var n3 = function (n) { return Number(n).toFixed(3); };
 var sg = function (v) { return (v >= 0 ? '+' : '') + n3(v); };
 $('c-total').textContent = D.lanes.total; $('c-wf-miss').textContent = x3(E.wf_miss); $('c-wf-base').textContent = x3(E.wf_baseline_miss);
-$('c-wf-auc').textContent = n3(E.odds_wf_auc); $('c-wf-brier').textContent = n3(E.odds_wf_brier);
+$('c-wf-auc').textContent = n3(E.odds_wf_auc);
 $('c-checks').textContent = E.self_checks.passed + '/' + E.self_checks.total; $('ev-formula').textContent = E.value_formula;
 $('ev-checks').textContent = E.self_checks.passed + '/' + E.self_checks.total;
 var setT = function (id, v) { var el = $(id); if (el) el.textContent = v; };
@@ -50,7 +50,6 @@ var SS = E.peer_same_sample;
 setT('peer-fallback', 'Same-sample recheck (' + SS.n + ' walk-forward rows): pooled median ' + x3(SS.curve_miss) + ' curve-only → ' + x3(SS.blend_miss) + ' with the peer blend; the blend improves ' + pct0(SS.blend_improved_share) + ' of rows.');
 T('odds-trials8', ['Trial (universe-scored)', 'CV AUC/Brier', 'WF AUC/Brier', 'Gate'], E.odds_trials8, function (t) { return [[esc(t.label), n3(t.cv_auc) + '/' + n3(t.cv_brier), n3(t.wf_auc) + '/' + n3(t.wf_brier), t.kept ? 'shipped' : (t.label.indexOf('comparator') >= 0 ? '—' : 'pass')], t.kept]; });
 T('farm-bars', ['Wage bar', 'FARM rows', 'Decision'], E.farm_bar_trials, function (t) { return [['$' + t.bar + '/h', t.kept ? '<b>' + t.farm_n + '</b>' : t.farm_n, t.kept ? 'kept' : 'rejected'], t.kept]; });
-$('c-peers').textContent = E.peer_n;
 if (D.integrity) {
  var setHash = function (id, h) { var el = $(id); if (el) { el.textContent = String(h).slice(0, 16) + '…'; el.title = h; } };
  setHash('i-data', D.integrity.dataset_sha256); setHash('i-build', D.integrity.build_sha256);
@@ -71,6 +70,10 @@ if (r0) {
  $('cs-launch').textContent = usd(r0.launch_value_usd); $('cs-odds').textContent = pct(r0.odds12, 0);
  $('cs-ev').textContent = usd(r0.implied_value_usd); $('cs-disc').textContent = usd(r0.discounted_ev_usd); $('cs-net').textContent = usd(r0.farm.net);
  setT('cs-band-tight', usd(r0.value_p25) + '–' + usd(r0.value_p75)); setT('cs-band-wide', usd(r0.value_p10) + '–' + usd(r0.value_p90));
+ setT('h-name', r0.name); setT('h-ev', usd(r0.implied_value_usd)); setT('h-launch', usd(r0.launch_value_usd));
+ setT('h-odds', pct(r0.odds12, 0)); setT('h-band', usd(r0.value_p10) + '–' + usd(r0.value_p90));
+ setT('h-bandx', r0.value_p10 > 0 ? (r0.value_p90 / r0.value_p10).toFixed(1) : '—'); setT('h-verdict', r0.verdict);
+ var r1 = D.rows[1]; if (r1) setT('h-runner', r1.name + ' ' + usd(r1.implied_value_usd));
 }
 var state = { q: '', cat: '', chain: '', verdict: '', minEv: 0, sort: 'ev', selected: null };
 var scenario = { alloc: 10, fdv: 1, carry: 5 };
